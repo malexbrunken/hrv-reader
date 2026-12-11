@@ -135,8 +135,12 @@ export function createSession(input: {
   summary: HrvSummary
   rawRr: number[]
   tags?: SessionTags
+  mode?: Session['mode']
+  steps?: Session['steps']
+  beatTimesMs?: number[]
 }): Session {
   const { summary } = input
+  const steps = input.steps?.filter((step) => Number.isFinite(step.startSec) && step.startSec >= 0)
   return {
     id: input.id ?? crypto.randomUUID(),
     startedAt: input.startedAt,
@@ -160,6 +164,9 @@ export function createSession(input: {
     beatsRemovedPct: summary.beatsRemovedPct,
     rawRr: input.rawRr.slice(),
     filteredRr: summary.filteredRr.slice(),
+    ...(input.beatTimesMs && input.beatTimesMs.length > 0 ? { beatTimesMs: input.beatTimesMs.slice() } : {}),
+    ...(input.mode === 'ramp' ? { mode: 'ramp' as const } : {}),
+    ...(steps && steps.length > 0 ? { steps: steps.map((step) => ({ startSec: step.startSec })) } : {}),
     tags: input.tags ?? emptyTags(),
   }
 }

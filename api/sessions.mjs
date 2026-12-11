@@ -108,7 +108,7 @@ function sanitizeSession(value) {
   if (!id || !Number.isFinite(Date.parse(startedAt))) return null;
   const duration = finiteOrNull(row.durationSec);
   if (duration == null || duration < 0) return null;
-  const source = row.source === "demo" ? "demo" : "bluetooth";
+  const source = row.source === "demo" ? "demo" : row.source === "fit" ? "fit" : "bluetooth";
   const rawRr = numberList(row.rawRr);
   const filteredGiven = numberList(row.filteredRr);
   const tagsRaw = row.tags;
@@ -123,6 +123,7 @@ function sanitizeSession(value) {
   const deviceName = typeof row.deviceName === "string" && row.deviceName.trim() ? row.deviceName : null;
   const battery = finiteOrNull(row.batteryPercent);
   const beatsTotal = finiteOrNull(row.beatsTotal);
+  const steps = sanitizeSteps(row.steps);
   return {
     id,
     startedAt,
@@ -147,8 +148,27 @@ function sanitizeSession(value) {
     rawRr,
     filteredRr: filteredGiven.length > 0 || rawRr.length === 0 ? filteredGiven : filterRrIntervals(rawRr).accepted,
     ...numberList(row.beatTimesMs).length > 0 ? { beatTimesMs: numberList(row.beatTimesMs) } : {},
+    ...row.mode === "ramp" ? { mode: "ramp" } : {},
+    ...steps ? { steps } : {},
     tags
   };
+}
+function sanitizeSteps(value) {
+  if (!Array.isArray(value)) return void 0;
+  const steps = [];
+  for (const item of value) {
+    if (typeof item === "number" && Number.isFinite(item) && item >= 0) {
+      steps.push({ startSec: item });
+      continue;
+    }
+    if (item == null || typeof item !== "object") continue;
+    const start = finiteOrNull(item.startSec);
+    if (start == null || start < 0) continue;
+    steps.push({ startSec: start });
+  }
+  if (steps.length === 0) return void 0;
+  steps.sort((a, b) => a.startSec - b.startSec);
+  return steps;
 }
 function emptySnapshot() {
   return { sessions: [], tombstones: [] };

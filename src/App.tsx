@@ -116,7 +116,7 @@ export default function App() {
             <Pulse />
             <span>
               <strong>HRV Reader</strong>
-              <small>Chest strap · resting measurement</small>
+              <small>Chest strap · HRV and thresholds</small>
             </span>
           </a>
           <nav aria-label="Primary">

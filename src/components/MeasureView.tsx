@@ -5,7 +5,8 @@ import { fmt, fmtPct, formatCountdown } from '../format'
 import { filterRrIntervals } from '../hrv/filter'
 import type { HeartRateMeasurement } from '../hrv/parseHeartRate'
 import { computeHrv, createSession, rmssd } from '../hrv/metrics'
-import { createRrSimulator } from '../hrv/simulate'
+import { createRampSimulator, createRrSimulator } from '../hrv/simulate'
+import { RampView } from './RampView'
 import { mean } from '../hrv/stats'
 import type { Session } from '../model'
 import { PoincarePlot } from './PoincarePlot'
@@ -35,6 +36,8 @@ export function MeasureView({ onSave }: { onSave: (session: Session) => void }) 
   const [notice, setNotice] = useState<string | null>(null)
   const [saved, setSaved] = useState(false)
   const [durationSec, setDurationSec] = useState(120)
+  const [mode, setMode] = useState<'rest' | 'ramp'>('rest')
+  const [rampBusy, setRampBusy] = useState(false)
   const [phase, setPhase] = useState<Phase>('setup')
   const [liveHr, setLiveHr] = useState<number | null>(null)
   const [contact, setContact] = useState<boolean | null>(null)
@@ -54,6 +57,7 @@ export function MeasureView({ onSave }: { onSave: (session: Session) => void }) 
   const connectionRef = useRef<StrapConnection | null>(null)
   const mountedRef = useRef(true)
   const hrRef = useRef<HTMLSpanElement>(null)
+  const listenersRef = useRef(new Set<(measurement: HeartRateMeasurement) => void>())
 
   durationRef.current = durationSec
   linkRef.current = link
@@ -77,11 +81,21 @@ export function MeasureView({ onSave }: { onSave: (session: Session) => void }) 
     setLiveHr(measurement.heartRateBpm)
     setContact(measurement.contactDetected)
     setBeat((value) => value + 1)
-    if (!recordingRef.current) return
-    if (measurement.heartRateBpm > 0) hrSamplesRef.current.push(measurement.heartRateBpm)
-    if (measurement.rrIntervalsMs.length === 0) return
-    rawRef.current.push(...measurement.rrIntervalsMs)
-    setRawRr(rawRef.current.slice())
+    if (recordingRef.current) {
+      if (measurement.heartRateBpm > 0) hrSamplesRef.current.push(measurement.heartRateBpm)
+      if (measurement.rrIntervalsMs.length > 0) {
+        rawRef.current.push(...measurement.rrIntervalsMs)
+        setRawRr(rawRef.current.slice())
+      }
+    }
+    for (const listener of listenersRef.current) listener(measurement)
+  }, [])
+
+  const subscribe = useCallback((listener: (measurement: HeartRateMeasurement) => void) => {
+    listenersRef.current.add(listener)
+    return () => {
+      listenersRef.current.delete(listener)
+    }
   }, [])
 
   const finishSession = useCallback(() => {
@@ -113,7 +127,7 @@ export function MeasureView({ onSave }: { onSave: (session: Session) => void }) 
 
   useEffect(() => {
     if (link.kind !== 'demo') return
-    const simulator = createRrSimulator()
+    const simulator = mode === 'ramp' ? createRampSimulator() : createRrSimulator()
     simulator.start((rr, hr) => {
       applyMeasurement({
         heartRateBpm: hr,
@@ -124,7 +138,7 @@ export function MeasureView({ onSave }: { onSave: (session: Session) => void }) 
       })
     })
     return () => simulator.stop()
-  }, [link.kind, applyMeasurement])
+  }, [link.kind, mode, applyMeasurement])
 
   useEffect(() => {
     if (link.kind !== 'device') return
@@ -266,8 +280,22 @@ export function MeasureView({ onSave }: { onSave: (session: Session) => void }) 
     }
   }
 
+  const modeLocked = phase !== 'setup' || rampBusy
+
   return (
     <div className="stack">
+      {modeLocked ? null : (
+        <div className="segmented" role="radiogroup" aria-label="Measurement">
+          <label className={mode === 'rest' ? 'on' : ''}>
+            <input type="radio" name="measure-mode" checked={mode === 'rest'} onChange={() => setMode('rest')} />
+            <span>Resting</span>
+          </label>
+          <label className={mode === 'ramp' ? 'on' : ''}>
+            <input type="radio" name="measure-mode" checked={mode === 'ramp'} onChange={() => setMode('ramp')} />
+            <span>Ramp test</span>
+          </label>
+        </div>
+      )}
       <section className="card" aria-labelledby="strap-heading">
         <div className="card-head">
           <h2 id="strap-heading">Strap</h2>
@@ -280,7 +308,7 @@ export function MeasureView({ onSave }: { onSave: (session: Session) => void }) 
             {link.connection.manufacturer ? ` · ${link.connection.manufacturer}` : ''}
           </p>
         ) : null}
-        {liveHr != null && phase !== 'running' ? (
+        {liveHr != null && phase !== 'running' && !rampBusy ? (
           <p className="strap-hr">
             <span ref={hrRef} className="nums">
               {liveHr}
@@ -345,7 +373,19 @@ export function MeasureView({ onSave }: { onSave: (session: Session) => void }) 
         ) : null}
       </section>
 
-      {phase === 'running' ? (
+      {mode === 'ramp' ? (
+        <RampView
+          linked={linked}
+          source={link.kind === 'demo' ? 'demo' : 'bluetooth'}
+          deviceName={link.kind === 'device' ? strapLabel(link.connection) : link.kind === 'demo' ? 'Simulated strap' : null}
+          batteryPercent={link.kind === 'device' ? link.connection.batteryPercent : null}
+          subscribe={subscribe}
+          onSave={onSave}
+          onBusyChange={setRampBusy}
+        />
+      ) : null}
+
+      {mode === 'rest' && phase === 'running' ? (
         <section className="card" aria-labelledby="live-heading">
           <div className="card-head">
             <h2 id="live-heading">Recording</h2>
@@ -405,7 +445,7 @@ export function MeasureView({ onSave }: { onSave: (session: Session) => void }) 
         </section>
       ) : null}
 
-      {phase === 'review' && draft ? (
+      {mode === 'rest' && phase === 'review' && draft ? (
         <section className="card" aria-labelledby="results-heading">
           <div className="card-head">
             <h2 id="results-heading">Results</h2>
@@ -460,7 +500,7 @@ export function MeasureView({ onSave }: { onSave: (session: Session) => void }) 
         </section>
       ) : null}
 
-      {phase === 'setup' ? (
+      {mode === 'rest' && phase === 'setup' ? (
         <section className="card" aria-labelledby="session-heading">
           <h2 id="session-heading">Session</h2>
           <p className="hint">Sit still and breathe normally. The default is two minutes.</p>
