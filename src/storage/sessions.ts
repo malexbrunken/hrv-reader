@@ -47,6 +47,8 @@ const CSV_COLUMNS = [
   'notes',
   'raw_rr_ms',
   'filtered_rr_ms',
+  'mode',
+  'steps_sec',
 ] as const
 
 function browserStorage(): StorageLike {
@@ -79,6 +81,13 @@ function numberList(value: unknown): number[] {
   return []
 }
 
+function stepsFromCell(cell: string): { startSec: number }[] | undefined {
+  if (!cell.trim()) return undefined
+  return cell
+    .split('|')
+    .map((part) => ({ startSec: Number(part.trim()) }))
+}
+
 function parseRrCell(cell: string): number[] {
   if (!cell.trim()) return []
   return cell
@@ -97,7 +106,7 @@ export function sanitizeSession(value: unknown): Session | null {
   const duration = finiteOrNull(row.durationSec)
   if (duration == null || duration < 0) return null
 
-  const source = row.source === 'demo' ? 'demo' : 'bluetooth'
+  const source = row.source === 'demo' ? 'demo' : row.source === 'fit' ? 'fit' : 'bluetooth'
 
   const rawRr = numberList(row.rawRr)
   const filteredGiven = numberList(row.filteredRr)
@@ -114,6 +123,7 @@ export function sanitizeSession(value: unknown): Session | null {
   const deviceName = typeof row.deviceName === 'string' && row.deviceName.trim() ? row.deviceName : null
   const battery = finiteOrNull(row.batteryPercent)
   const beatsTotal = finiteOrNull(row.beatsTotal)
+  const steps = sanitizeSteps(row.steps)
 
   return {
     id,
@@ -139,8 +149,28 @@ export function sanitizeSession(value: unknown): Session | null {
     rawRr,
     filteredRr: filteredGiven.length > 0 || rawRr.length === 0 ? filteredGiven : filterRrIntervals(rawRr).accepted,
     ...(numberList(row.beatTimesMs).length > 0 ? { beatTimesMs: numberList(row.beatTimesMs) } : {}),
+    ...(row.mode === 'ramp' ? { mode: 'ramp' as const } : {}),
+    ...(steps ? { steps } : {}),
     tags,
   }
+}
+
+function sanitizeSteps(value: unknown): { startSec: number }[] | undefined {
+  if (!Array.isArray(value)) return undefined
+  const steps: { startSec: number }[] = []
+  for (const item of value) {
+    if (typeof item === 'number' && Number.isFinite(item) && item >= 0) {
+      steps.push({ startSec: item })
+      continue
+    }
+    if (item == null || typeof item !== 'object') continue
+    const start = finiteOrNull((item as { startSec?: unknown }).startSec)
+    if (start == null || start < 0) continue
+    steps.push({ startSec: start })
+  }
+  if (steps.length === 0) return undefined
+  steps.sort((a, b) => a.startSec - b.startSec)
+  return steps
 }
 
 export function sortSessions(sessions: Session[]): Session[] {
@@ -362,6 +392,8 @@ export function sessionsToCsv(sessions: Session[]): string {
       cell(session.tags.notes),
       cell(rrCell(session.rawRr)),
       cell(rrCell(session.filteredRr)),
+      cell(session.mode ?? ''),
+      cell(session.steps?.map((step) => String(step.startSec)).join('|') ?? ''),
     ]
     lines.push(row.join(','))
   }
@@ -507,6 +539,8 @@ export function parseCsvSessions(text: string): Session[] {
         beatsRemovedPct: record.beats_removed_pct,
         rawRr: record.raw_rr_ms,
         filteredRr: record.filtered_rr_ms,
+        mode: record.mode,
+        steps: typeof record.steps_sec === 'string' ? stepsFromCell(record.steps_sec) : record.steps,
         tags: {
           sleep: record.sleep,
           soreness: record.soreness,

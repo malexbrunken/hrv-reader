@@ -161,6 +161,38 @@ describe('session storage', () => {
     expect(merged.tombstones.map((item) => item.id).sort()).toEqual(['doomed', 'remote'])
   })
 
+  it('keeps ramp steps and FIT imports without changing a resting session', () => {
+    const resting = session({ id: 'rest', startedAt: '2026-10-01T00:00:00.000Z' })
+    const ramp = session({
+      id: 'ramp',
+      startedAt: '2026-10-02T00:00:00.000Z',
+      source: 'fit',
+      mode: 'ramp',
+      steps: [{ startSec: 0 }, { startSec: 180 }],
+      beatTimesMs: [800, 1600],
+      rawRr: [800, 800],
+    })
+    const store = memory()
+    saveSessions([resting, ramp], store)
+    expect(loadSessions(store)).toEqual([ramp, resting])
+
+    const fromJson = readSessionText(sessionsToJson([resting, ramp]))
+    expect(fromJson).toEqual([resting, ramp])
+
+    const fromCsv = readSessionText(sessionsToCsv([ramp]))
+    expect(fromCsv[0]).toMatchObject({
+      source: 'fit',
+      mode: 'ramp',
+      steps: [{ startSec: 0 }, { startSec: 180 }],
+    })
+    expect(fromCsv[0]?.beatTimesMs).toBeUndefined()
+
+    const legacy = readSessionText(JSON.stringify([{ ...resting }]))
+    expect(legacy[0]?.mode).toBeUndefined()
+    expect(legacy[0]?.steps).toBeUndefined()
+    expect(legacy[0]?.source).toBe('bluetooth')
+  })
+
   it('merges imports by id and skips duplicates', () => {
     const older = session({ id: 'a', startedAt: '2026-10-01T00:00:00.000Z' })
     const newer = session({ id: 'b', startedAt: '2026-10-02T00:00:00.000Z' })

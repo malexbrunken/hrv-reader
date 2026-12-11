@@ -1,6 +1,6 @@
 # HRV Reader
 
-Resting heart-rate variability from a Garmin HRM 600 chest strap, in the browser. The page talks to the strap with Web Bluetooth, times a short seated session, and keeps every session on the device. A demo mode generates synthetic beats so the whole flow works without hardware.
+Resting heart-rate variability from a Garmin HRM 600 chest strap, in the browser, plus a ramp-test mode that estimates aerobic and anaerobic thresholds from DFA a1. The page talks to the strap with Web Bluetooth and keeps every session on the device. A demo mode generates synthetic beats so the whole flow works without hardware.
 
 Nothing is uploaded to a server. Sessions are cached in `localStorage`. Chrome and Edge can also keep `hrv-data.json` in a folder you choose, such as Dropbox, OneDrive, or iCloud.
 
@@ -15,7 +15,23 @@ Nothing is uploaded to a server. Sessions are cached in `localStorage`. Chrome a
 
 **Simulate strap** runs the same session on a synthetic RR series: a resting rhythm, respiratory sinus arrhythmia, a slower wave, and a few ectopic beats for the artifact filter.
 
-The tab has to stay open. Web Bluetooth needs a secure context (HTTPS, or `localhost` during development).
+The tab has to stay open. Web Bluetooth needs a secure context (HTTPS, or `localhost` during development). On a phone, use Bluefy. Locking the screen or switching apps can drop the Bluetooth link.
+
+## Ramp test and DFA a1
+
+Choose **Ramp test** on the measure page. The screen shows heart rate and short-term DFA a1 in large type, the clock, and the current step. **New step** marks a stage. An optional timer can mark one every 3, 4, or 5 minutes. Where the browser allows it, a screen wake lock stays on and is requested again if you come back to the page.
+
+DFA a1 is the slope of a log-log plot: integrate the mean-centred RR series, remove a straight line inside each box of 4 to 16 beats, and fit fluctuation against box size. It is recalculated on a rolling 2-minute window about every 8 seconds while recording, and every 10 seconds in the saved trace. Beats more than 20% from the local median (or outside 300–2000 ms) are replaced by interpolation. A window where more than 5% of beats were corrected is left out of the threshold fit and drawn in grey.
+
+On a finished session with at least two minutes of RR, history plots DFA a1 with heart rate, reference lines at 0.75 and 0.5, and the step marks. The aerobic threshold (LT1) is the heart rate where a1 crosses about 0.75. The anaerobic threshold (LT2) is where it crosses about 0.5. LT2 from this method is less reliable. The heart rates come from a straight line through the valid windows, or from the first time the trace actually crosses, and only when heart rate rose enough for that line to land inside the recording. A short test, a flat heart rate, a noisy trace, or a test that never reaches the line is labelled as such.
+
+A useful protocol: warm up thoroughly, then hold steady 3–5 minute steps from very easy to hard, with a wet strap. Repeat the test another day before trusting the heart rates. **Preview a demo ramp** saves nothing until you ask; it draws a synthetic step test so the chart can be inspected without 20 minutes of running.
+
+Ramp tests and FIT imports stay off the resting HRV trend.
+
+## Garmin FIT import
+
+History has **Import FIT**. A watch activity recorded with **Log HRV** on (Settings → System → Data Recording) and the chest strap connected to the watch contains HRV messages (FIT global message 78). Those RR intervals, in milliseconds, are analysed the same way and can be saved as a session. Record messages supply heart rate, speed, and power when the file has them. A file with no HRV messages — including a ride recorded with only heart rate — explains that Log HRV has to be on and that the strap has to be linked to the watch. The raw RR export for Kubios is unchanged.
 
 ## What the numbers mean
 
@@ -85,7 +101,7 @@ npm run dev
 npm run build
 ```
 
-`npm run build` typechecks and writes a static site to `dist/`. Vitest covers the Heart Rate Measurement parser (flags, 8- and 16-bit HR, energy expended, multiple RR intervals in 1/1024 s units), the HRV math (filter, time domain, Poincaré, 4 Hz interpolation, Welch LF/HF), the folder and cloud merge (union by session id, local copy wins, tombstones propagate deletes, raw RR kept), and API auth (missing token, missing passphrase, wrong passphrase, PUT then GET).
+`npm run build` typechecks and writes a static site to `dist/`. Vitest covers the Heart Rate Measurement parser (flags, 8- and 16-bit HR, energy expended, multiple RR intervals in 1/1024 s units), the HRV math (filter, time domain, Poincaré, 4 Hz interpolation, Welch LF/HF), DFA a1 (white, pink, and Brownian series, artifact correction, window exclusion, threshold regression), FIT parsing (synthetic HRV messages and a real Forerunner file recorded without Log HRV), the folder and cloud merge (union by session id, local copy wins, tombstones propagate deletes, raw RR kept), and API auth (missing token, missing passphrase, wrong passphrase, PUT then GET).
 
 ## Deploy
 
