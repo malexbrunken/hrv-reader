@@ -1,5 +1,15 @@
-import { useRef, useState, type ChangeEvent } from 'react'
+import { zipSync } from 'fflate'
+import { useRef, useState, type ChangeEvent, type MouseEvent } from 'react'
 import { fmt, fmtPct, formatDuration, formatWhen } from '../format'
+import {
+  detectDropouts,
+  dropoutWarning,
+  formatKubiosTxt,
+  kubiosFilename,
+  kubiosShortSession,
+  KUBIOS_SHORT_NOTE,
+} from '../kubios/export'
+import { saveBlob } from '../kubios/saveFile'
 import type { Session, SessionTags } from '../model'
 import {
   mergeSessions,
@@ -26,11 +36,34 @@ export function HistoryView({
   const trends = withRollingAverages(sessions)
 
   function exportJson() {
-    download(`hrv-sessions-${dayStamp()}.json`, sessionsToJson(sessions), 'application/json')
+    void saveBlob(`hrv-sessions-${dayStamp()}.json`, new Blob([sessionsToJson(sessions)], { type: 'application/json' }))
   }
 
   function exportCsv() {
-    download(`hrv-sessions-${dayStamp()}.csv`, sessionsToCsv(sessions), 'text/csv;charset=utf-8')
+    void saveBlob(
+      `hrv-sessions-${dayStamp()}.csv`,
+      new Blob([sessionsToCsv(sessions)], { type: 'text/csv;charset=utf-8' }),
+    )
+  }
+
+  function exportKubios(session: Session, event?: MouseEvent) {
+    event?.preventDefault()
+    event?.stopPropagation()
+    const name = kubiosFilename(session, sessions)
+    void saveBlob(name, new Blob([formatKubiosTxt(session.rawRr)], { type: 'text/plain;charset=utf-8' }))
+  }
+
+  function exportAllKubios() {
+    const encoder = new TextEncoder()
+    const files: Record<string, Uint8Array> = {}
+    for (const session of sessions) {
+      files[kubiosFilename(session, sessions)] = encoder.encode(formatKubiosTxt(session.rawRr))
+    }
+    const zipped = zipSync(files)
+    void saveBlob(
+      `hrv-kubios-${dayStamp()}.zip`,
+      new Blob([zipped], { type: 'application/zip' }),
+    )
   }
 
   async function onFile(event: ChangeEvent<HTMLInputElement>) {
@@ -78,6 +111,9 @@ export function HistoryView({
             <button type="button" className="ghost" onClick={exportCsv} disabled={sessions.length === 0}>
               Export CSV
             </button>
+            <button type="button" className="ghost" onClick={exportAllKubios} disabled={sessions.length === 0}>
+              Export all for Kubios
+            </button>
             <button type="button" className="ghost" onClick={() => fileRef.current?.click()}>
               Import
             </button>
@@ -120,6 +156,10 @@ export function HistoryView({
                     {fmt(session.meanHr, 0)} bpm
                     {session.rollingScore != null ? ` · 7-day ${fmt(session.rollingScore, 1)}` : ''}
                   </span>
+                  <KubiosNotes session={session} />
+                  <button type="button" className="ghost kubios-export" onClick={(event) => exportKubios(session, event)}>
+                    Export for Kubios
+                  </button>
                 </summary>
                 <div className="session-body">
                   <dl className="inline-stats">
@@ -165,7 +205,11 @@ export function HistoryView({
                     <summary>Raw RR intervals ({session.rawRr.length})</summary>
                     <p className="rr-dump nums">{session.rawRr.map((rr) => rr.toFixed(1)).join('  ')}</p>
                   </details>
+                  <KubiosNotes session={session} />
                   <div className="actions">
+                    <button type="button" className="ghost" onClick={() => exportKubios(session)}>
+                      Export for Kubios
+                    </button>
                     <button type="button" className="ghost danger" onClick={() => remove(session)}>
                       Delete session
                     </button>
@@ -180,14 +224,17 @@ export function HistoryView({
   )
 }
 
-function download(filename: string, contents: string, mime: string) {
-  const blob = new Blob([contents], { type: mime })
-  const url = URL.createObjectURL(blob)
-  const anchor = document.createElement('a')
-  anchor.href = url
-  anchor.download = filename
-  anchor.click()
-  URL.revokeObjectURL(url)
+function KubiosNotes({ session }: { session: Session }) {
+  const dropouts = detectDropouts(session.rawRr, session.beatTimesMs)
+  const warning = dropoutWarning(dropouts.count)
+  const short = kubiosShortSession(session.durationSec)
+  if (!warning && !short) return null
+  return (
+    <span className="kubios-notes">
+      {warning ? <span className="warn-inline">{warning}</span> : null}
+      {short ? <span className="hint">{KUBIOS_SHORT_NOTE}</span> : null}
+    </span>
+  )
 }
 
 function dayStamp(): string {

@@ -1,3 +1,9 @@
+import {
+  assignKubiosFilenames,
+  formatKubiosTxt,
+  kubiosJsonFilename,
+} from '../kubios/export'
+import type { Session } from '../model'
 import { emptySnapshot, parseSnapshot, snapshotToJson, type StorageLike, type SyncSnapshot } from './sessions'
 
 export const SYNC_FILE_NAME = 'hrv-data.json'
@@ -17,6 +23,8 @@ export interface DirectoryHandle {
   queryPermission(descriptor: { mode: 'readwrite' }): Promise<PermissionState>
   requestPermission(descriptor: { mode: 'readwrite' }): Promise<PermissionState>
   getFileHandle(name: string, options?: { create?: boolean }): Promise<FileHandle>
+  entries?: () => AsyncIterable<[string, { kind: string }]>
+  removeEntry?: (name: string) => Promise<void>
 }
 
 interface FileHandle {
@@ -113,10 +121,41 @@ export async function readFolderSnapshot(directory: DirectoryHandle): Promise<Sy
 }
 
 export async function writeFolderSnapshot(directory: DirectoryHandle, snapshot: SyncSnapshot): Promise<void> {
-  const fileHandle = await directory.getFileHandle(SYNC_FILE_NAME, { create: true })
+  await writeTextFile(directory, SYNC_FILE_NAME, snapshotToJson(snapshot))
+  await syncKubiosSidecars(directory, snapshot.sessions)
+}
+
+const KUBIOS_SIDECAR = /^hrv-\d{4}-\d{2}-\d{2}-\d{4}(?:-\d+)?\.(?:txt|json)$/
+
+/** Write each session's Kubios text and a matching JSON, and delete sidecars for removed sessions. */
+export async function syncKubiosSidecars(directory: DirectoryHandle, sessions: Session[]): Promise<void> {
+  const names = assignKubiosFilenames(sessions)
+  const keep = new Set<string>()
+  for (const session of sessions) {
+    const txtName = names.get(session.id)
+    if (!txtName) continue
+    const jsonName = kubiosJsonFilename(txtName)
+    keep.add(txtName)
+    keep.add(jsonName)
+    await writeTextFile(directory, txtName, formatKubiosTxt(session.rawRr))
+    await writeTextFile(directory, jsonName, `${JSON.stringify(session, null, 2)}\n`)
+  }
+  if (!directory.entries || !directory.removeEntry) return
+  const stale: string[] = []
+  for await (const [name] of directory.entries()) {
+    if (name === SYNC_FILE_NAME) continue
+    if (KUBIOS_SIDECAR.test(name) && !keep.has(name)) stale.push(name)
+  }
+  for (const name of stale) {
+    await directory.removeEntry(name)
+  }
+}
+
+async function writeTextFile(directory: DirectoryHandle, name: string, contents: string): Promise<void> {
+  const fileHandle = await directory.getFileHandle(name, { create: true })
   const writable = await fileHandle.createWritable()
   try {
-    await writable.write(snapshotToJson(snapshot))
+    await writable.write(contents)
     await writable.close()
   } catch (err) {
     try {

@@ -72,7 +72,9 @@ On connect and on load (once permission is already granted), the file and the `l
 - Sessions that exist only in the file are added, which is how a cleared browser gets its history back.
 - The combined list is written back to the folder and saved to `localStorage`.
 
-Saving a session, editing tags or notes, deleting, and importing all write the file again. The card shows the folder name, the last synced time, and the error if a read or write fails.
+Saving a session, editing tags or notes, deleting, and importing all write the file again. Each session is also written beside it as `hrv-YYYY-MM-DD-HHMM.txt` (raw RR, one integer millisecond per line, for Kubios HRV Scientific Lite) and a matching `.json`. Deleting a session removes that pair. The card shows the folder name, the last synced time, and the error if a read or write fails.
+
+History has **Export for Kubios** on each session and **Export all for Kubios**, which is a zip of those text files. On iPhone and Bluefy, if the download attribute is ignored, the file is offered through the share sheet or opened as a blob. A session under five minutes notes that Kubios wants that long for frequency-domain results. Possible Bluetooth gaps in the raw series are counted, and the exported numbers are left unchanged so Kubios can correct them.
 
 ## Develop
 

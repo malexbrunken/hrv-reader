@@ -517,6 +517,18 @@ textarea {
   list-style: none;
 }
 
+.kubios-export {
+  grid-column: 1 / -1;
+  justify-self: start;
+  margin-top: 8px;
+}
+
+.kubios-notes {
+  grid-column: 1 / -1;
+  display: grid;
+  gap: 2px;
+}
+
 .session summary::-webkit-details-marker { display: none; }
 
 .when { font-weight: 600; }
