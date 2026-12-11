@@ -138,6 +138,7 @@ export function sanitizeSession(value: unknown): Session | null {
     beatsRemovedPct: finiteOrNull(row.beatsRemovedPct) ?? 0,
     rawRr,
     filteredRr: filteredGiven.length > 0 || rawRr.length === 0 ? filteredGiven : filterRrIntervals(rawRr).accepted,
+    ...(numberList(row.beatTimesMs).length > 0 ? { beatTimesMs: numberList(row.beatTimesMs) } : {}),
     tags,
   }
 }

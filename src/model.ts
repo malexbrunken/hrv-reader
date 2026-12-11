@@ -28,6 +28,8 @@ export interface Session {
   beatsRemovedPct: number
   rawRr: number[]
   filteredRr: number[]
+  /** Beat or notification times in ms, when the strap or the page recorded them. */
+  beatTimesMs?: number[]
   tags: SessionTags
 }
 
