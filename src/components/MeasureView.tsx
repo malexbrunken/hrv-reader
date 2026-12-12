@@ -1,6 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { currentBrowserKind } from '../browserSupport'
-import { connectHeartRateMonitor, isWebBluetoothSupported, type StrapConnection } from '../bluetooth/monitor'
+import {
+  connectHeartRateMonitor,
+  HEART_RATE_SILENCE_WARNING,
+  isWebBluetoothSupported,
+  type MonitorStats,
+  type StrapConnection,
+  type StrapDetails,
+} from '../bluetooth/monitor'
 import { fmt, fmtPct, formatCountdown } from '../format'
 import { filterRrIntervals } from '../hrv/filter'
 import type { HeartRateMeasurement } from '../hrv/parseHeartRate'
@@ -45,6 +52,8 @@ export function MeasureView({ onSave }: { onSave: (session: Session) => void }) 
   const [remaining, setRemaining] = useState(120)
   const [draft, setDraft] = useState<Session | null>(null)
   const [beat, setBeat] = useState(0)
+  const [monitorStats, setMonitorStats] = useState<MonitorStats | null>(null)
+  const [strapDetails, setStrapDetails] = useState<StrapDetails | null>(null)
 
   const recordingRef = useRef(false)
   const finishedRef = useRef(false)
@@ -141,9 +150,16 @@ export function MeasureView({ onSave }: { onSave: (session: Session) => void }) 
   }, [link.kind, mode, applyMeasurement])
 
   useEffect(() => {
-    if (link.kind !== 'device') return
+    if (link.kind !== 'device') {
+      setMonitorStats(null)
+      setStrapDetails(null)
+      return
+    }
     const connection = link.connection
+    setMonitorStats(connection.getStats())
     const unsubscribe = connection.subscribe(applyMeasurement)
+    const unlistenStats = connection.onStats(setMonitorStats)
+    const unlistenDetails = connection.onDetails(setStrapDetails)
     const unlisten = connection.onDisconnected(() => {
       if (intentionalRef.current) {
         intentionalRef.current = false
@@ -162,6 +178,8 @@ export function MeasureView({ onSave }: { onSave: (session: Session) => void }) 
     })
     return () => {
       unsubscribe()
+      unlistenStats()
+      unlistenDetails()
       unlisten()
     }
   }, [link, applyMeasurement, finishSession])
@@ -192,6 +210,8 @@ export function MeasureView({ onSave }: { onSave: (session: Session) => void }) 
 
   const linked = link.kind === 'demo' || link.kind === 'device'
   const progress = durationSec <= 0 ? 0 : Math.min(1, Math.max(0, 1 - remaining / durationSec))
+  const shown = strapShown(link, strapDetails)
+  const heartRateSilent = link.kind === 'device' && monitorStats?.noData === true
 
   async function connect() {
     if (!bluetoothSupported) return
@@ -303,9 +323,9 @@ export function MeasureView({ onSave }: { onSave: (session: Session) => void }) 
         </div>
         {link.kind === 'device' ? (
           <p className="strap-detail">
-            {strapLabel(link.connection)}
-            {link.connection.batteryPercent != null ? ` · ${link.connection.batteryPercent}% battery` : ''}
-            {link.connection.manufacturer ? ` · ${link.connection.manufacturer}` : ''}
+            {strapLabel(link.connection, shown?.model)}
+            {shown?.batteryPercent != null ? ` · ${shown.batteryPercent}% battery` : ''}
+            {shown?.manufacturer ? ` · ${shown.manufacturer}` : ''}
           </p>
         ) : null}
         {liveHr != null && phase !== 'running' && !rampBusy ? (
@@ -321,6 +341,7 @@ export function MeasureView({ onSave }: { onSave: (session: Session) => void }) 
             Strap contact isn’t detected. Wet the electrodes and snug the band.
           </p>
         ) : null}
+        <HeartRateSilence show={heartRateSilent} />
         <div className="actions">
           {link.kind === 'device' || link.kind === 'demo' ? (
             <button type="button" className="ghost" onClick={stopLink}>
@@ -371,14 +392,21 @@ export function MeasureView({ onSave }: { onSave: (session: Session) => void }) 
             {notice} {saved ? <a href="#history">View history</a> : null}
           </p>
         ) : null}
+        {link.kind === 'device' && monitorStats ? (
+          <p className="debug-line">
+            Packets: {monitorStats.packets} · Errors: {monitorStats.errors}
+            {monitorStats.lastError ? ` · ${monitorStats.lastError}` : ''}
+          </p>
+        ) : null}
       </section>
 
       {mode === 'ramp' ? (
         <RampView
           linked={linked}
           source={link.kind === 'demo' ? 'demo' : 'bluetooth'}
-          deviceName={link.kind === 'device' ? strapLabel(link.connection) : link.kind === 'demo' ? 'Simulated strap' : null}
-          batteryPercent={link.kind === 'device' ? link.connection.batteryPercent : null}
+          deviceName={link.kind === 'device' ? strapLabel(link.connection, shown?.model) : link.kind === 'demo' ? 'Simulated strap' : null}
+          batteryPercent={link.kind === 'device' ? (shown?.batteryPercent ?? null) : null}
+          heartRateSilent={heartRateSilent}
           subscribe={subscribe}
           onSave={onSave}
           onBusyChange={setRampBusy}
@@ -391,6 +419,7 @@ export function MeasureView({ onSave }: { onSave: (session: Session) => void }) 
             <h2 id="live-heading">Recording</h2>
             <span className="pill">Live</span>
           </div>
+          <HeartRateSilence show={heartRateSilent} />
           <div className="live-grid">
             <div className="live-stats">
               <div className="countdown">
@@ -419,7 +448,7 @@ export function MeasureView({ onSave }: { onSave: (session: Session) => void }) 
                 <span className="unit">bpm</span>
               </p>
             </div>
-            <Tachogram points={tachogram} />
+            <Tachogram points={tachogram} recording />
           </div>
           <dl className="inline-stats">
             <div>
@@ -545,10 +574,29 @@ function Status({ link }: { link: LinkState }) {
   return <span className={`pill ${link.kind === 'device' || link.kind === 'demo' ? 'on' : ''}`}>{label}</span>
 }
 
-function strapLabel(connection: StrapConnection | null): string | null {
+function strapShown(link: LinkState, live: StrapDetails | null): StrapDetails | null {
+  if (link.kind !== 'device') return null
+  if (live) return live
+  return {
+    manufacturer: link.connection.manufacturer,
+    model: link.connection.model,
+    batteryPercent: link.connection.batteryPercent,
+  }
+}
+
+function HeartRateSilence({ show }: { show: boolean }) {
+  if (!show) return null
+  return (
+    <div className="banner caution" role="status">
+      <p>{HEART_RATE_SILENCE_WARNING}</p>
+    </div>
+  )
+}
+
+function strapLabel(connection: StrapConnection | null, model: string | null | undefined = connection?.model): string | null {
   if (!connection) return null
-  if (connection.model && !connection.deviceName.includes(connection.model)) {
-    return `${connection.deviceName} · ${connection.model}`
+  if (model && !connection.deviceName.includes(model)) {
+    return `${connection.deviceName} · ${model}`
   }
   return connection.deviceName
 }
