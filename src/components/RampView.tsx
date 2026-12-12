@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { fmt, formatElapsed } from '../format'
+import { HEART_RATE_SILENCE_WARNING } from '../bluetooth/monitor'
 import type { HeartRateMeasurement } from '../hrv/parseHeartRate'
 import { DFA_LIVE_EVERY_SEC, DFA_WINDOW_SEC, latestDfaWindow, type DfaWindow } from '../hrv/dfa'
 import { computeHrv, createSession } from '../hrv/metrics'
@@ -24,6 +25,7 @@ export function RampView({
   source,
   deviceName,
   batteryPercent,
+  heartRateSilent = false,
   subscribe,
   onSave,
   onBusyChange,
@@ -32,6 +34,7 @@ export function RampView({
   source: 'bluetooth' | 'demo'
   deviceName: string | null
   batteryPercent: number | null
+  heartRateSilent?: boolean
   subscribe: (listener: (measurement: HeartRateMeasurement) => void) => () => void
   onSave: (session: Session) => void
   onBusyChange: (busy: boolean) => void
@@ -232,6 +235,11 @@ export function RampView({
             <h2 id="ramp-live-heading">Ramp test</h2>
             <span className="pill on">Live</span>
           </div>
+          {heartRateSilent ? (
+            <div className="banner caution" role="status">
+              <p>{HEART_RATE_SILENCE_WARNING}</p>
+            </div>
+          ) : null}
           <div className="elapsed-line">
             <p>
               <span className="kicker">Elapsed</span>
