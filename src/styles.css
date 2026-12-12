@@ -246,6 +246,12 @@ button:disabled, .primary:disabled {
 
 .strap-detail { color: var(--ink-soft); margin-top: 4px; }
 
+.debug-line {
+  margin-top: 10px;
+  color: var(--ink-soft);
+  font-size: 0.75rem;
+}
+
 .file-name { font-family: var(--mono); font-size: 0.92em; }
 
 .strap-hr {

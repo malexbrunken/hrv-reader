@@ -10,10 +10,16 @@ const WIDTH = 640
 const HEIGHT = 240
 const MARGIN = { left: 48, right: 14, top: 16, bottom: 36 }
 
-export function Tachogram({ points }: { points: TachogramPoint[] }) {
+export function Tachogram({ points, recording = false }: { points: TachogramPoint[]; recording?: boolean }) {
   const [hover, setHover] = useState<TachogramPoint | null>(null)
   if (points.length === 0) {
-    return <p className="empty">RR intervals will draw here once the session is recording.</p>
+    return (
+      <p className="empty">
+        {recording
+          ? 'Waiting for beats from the strap…'
+          : 'RR intervals will draw here once the session is recording.'}
+      </p>
+    )
   }
 
   const plotW = WIDTH - MARGIN.left - MARGIN.right
