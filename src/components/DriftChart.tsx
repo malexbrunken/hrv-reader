@@ -4,7 +4,7 @@ import type { DriftAnalysis, HrSample } from '../model'
 
 const WIDTH = 720
 const HEIGHT = 340
-const MARGIN = { left: 52, right: 18, top: 22, bottom: 42 }
+const MARGIN = { left: 52, right: 36, top: 22, bottom: 42 }
 
 export function DriftChart({
   hr,
@@ -110,8 +110,14 @@ export function DriftChart({
           />
         ) : null}
         <path className="line-hr" d={path} />
-        {xTicks.map((tick) => (
-          <text key={`t-${tick}`} className="tick drift-tick" x={xOf(tick)} y={HEIGHT - 14} textAnchor="middle">
+        {xTicks.map((tick, index) => (
+          <text
+            key={`t-${tick}`}
+            className="tick drift-tick"
+            x={xOf(tick)}
+            y={HEIGHT - 14}
+            textAnchor={index === 0 ? 'start' : index === xTicks.length - 1 ? 'end' : 'middle'}
+          >
             {formatElapsed(tick)}
           </text>
         ))}

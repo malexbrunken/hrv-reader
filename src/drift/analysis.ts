@@ -161,7 +161,7 @@ export function speedStayedConstant(changes: SpeedSample[] | undefined, targetMp
   const first = changes[0]?.mph
   if (first == null) return true
   const baseline = targetMph != null && Number.isFinite(targetMph) ? targetMph : first
-  return changes.every((change) => Math.abs(change.mph - baseline) < 0.05)
+  return changes.every((change) => Math.abs(change.mph - baseline) < 0.15)
 }
 
 /**

@@ -65,7 +65,11 @@ export function DriftAnalysisCard({ session }: { session: Session }) {
         </p>
       ) : null}
       <p className="hint">
-        {analysis.speedStayedConstant ? 'Recorded treadmill speed stayed constant.' : 'Treadmill speed changed during the test.'}
+        {analysis.hasSpeed
+          ? analysis.speedStayedConstant
+            ? 'Recorded speed stayed nearly constant.'
+            : 'Recorded speed varied during the test.'
+          : 'No speed trace was recorded.'}
         {analysis.hasSpeed ? ' Pa:Hr uses the speed trace; Garmin treadmill speed may be uncalibrated.' : ''}
       </p>
       <DriftChart hr={hr} analysis={analysis} durationSec={session.durationSec} />
