@@ -1,6 +1,7 @@
+import { computeDriftMetrics, hrFromRr, mpsToMph } from '../drift/analysis'
 import { computeHrv, createSession } from '../hrv/metrics'
 import { rrDurationSec } from '../hrv/dfa'
-import type { Session } from '../model'
+import type { HrSample, Session, SpeedSample } from '../model'
 
 /** Seconds between the Unix epoch and 1989-12-31 00:00:00 UTC, the FIT epoch. */
 const FIT_EPOCH_S = 631065600
@@ -361,5 +362,81 @@ export function sessionFromFit(activity: FitActivity, fileName: string): Session
     batteryPercent: null,
     summary,
     rawRr: activity.rrMs,
+    hrTrace: hrTraceFromFit(activity),
+    speedTrace: speedTraceFromFit(activity),
+  })
+}
+
+export function fitHasHeartRate(activity: FitActivity): boolean {
+  return activity.samples.some((sample) => sample.hr != null)
+}
+
+export function hrTraceFromFit(activity: FitActivity): HrSample[] {
+  const samples: HrSample[] = []
+  for (const sample of activity.samples) {
+    if (sample.hr == null || sample.hr <= 0) continue
+    samples.push({ tSec: Math.max(0, sample.tSec), hr: sample.hr })
+  }
+  return samples
+}
+
+export function speedTraceFromFit(activity: FitActivity): SpeedSample[] {
+  const samples: SpeedSample[] = []
+  for (const sample of activity.samples) {
+    if (sample.speedMps == null || !(sample.speedMps > 0)) continue
+    samples.push({ tSec: Math.max(0, sample.tSec), mph: mpsToMph(sample.speedMps) })
+  }
+  return samples
+}
+
+export function fitDurationSec(activity: FitActivity): number {
+  const lastSample = activity.samples[activity.samples.length - 1]?.tSec ?? 0
+  const rrSec = activity.rrMs.length > 0 ? rrDurationSec(activity.rrMs) : 0
+  return Math.max(1, Math.round(Math.max(lastSample, rrSec)))
+}
+
+/** Build a drift-test session from HR records, with RR kept when the file has them. */
+export function sessionFromFitDrift(
+  activity: FitActivity,
+  fileName: string,
+  options: { warmupSec: number; testDurationSec: number; targetMph?: number | null },
+): Session | null {
+  const hrTrace = hrTraceFromFit(activity)
+  const rrHr = hrTrace.length === 0 ? hrFromRr(activity.rrMs) : []
+  const hr = hrTrace.length > 0 ? hrTrace : rrHr
+  if (hr.length === 0) return null
+  const durationSec = fitDurationSec(activity)
+  const fallbackHr = hr.reduce((sum, sample) => sum + sample.hr, 0) / hr.length
+  const summary = computeHrv(activity.rrMs, { durationSec, fallbackHr })
+  const speedTrace = speedTraceFromFit(activity)
+  const analysis = computeDriftMetrics({
+    hr,
+    rr: activity.rrMs,
+    speed: speedTrace,
+    warmupSec: options.warmupSec,
+    testDurationSec: options.testDurationSec,
+    durationSec,
+    targetMph: options.targetMph ?? null,
+  })
+  const deviceName = fileName.replace(/\.fit$/i, '').trim() || 'FIT activity'
+  return createSession({
+    startedAt: activity.startedAt ?? new Date().toISOString(),
+    durationSec,
+    source: 'fit',
+    deviceName,
+    batteryPercent: null,
+    summary,
+    rawRr: activity.rrMs,
+    hrTrace: hr,
+    speedTrace,
+    mode: 'drift',
+    drift: {
+      warmupSec: analysis.warmupSec,
+      testDurationSec: analysis.testDurationSec,
+      targetMph: options.targetMph ?? null,
+      targetHr: null,
+      speedChanges: [],
+    },
+    driftAnalysis: analysis,
   })
 }

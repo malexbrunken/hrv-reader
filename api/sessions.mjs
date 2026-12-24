@@ -168,8 +168,80 @@ function sanitizeSession(value) {
     filteredRr: filteredGiven.length > 0 || rawRr.length === 0 ? filteredGiven : filterRrIntervals(rawRr).accepted,
     ...numberList(row.beatTimesMs).length > 0 ? { beatTimesMs: numberList(row.beatTimesMs) } : {},
     ...row.mode === "ramp" ? { mode: "ramp" } : {},
+    ...row.mode === "drift" ? { mode: "drift" } : {},
     ...steps ? { steps } : {},
+    ...sanitizeHrTrace(row.hrTrace).length > 0 ? { hrTrace: sanitizeHrTrace(row.hrTrace) } : {},
+    ...sanitizeSpeedTrace(row.speedTrace).length > 0 ? { speedTrace: sanitizeSpeedTrace(row.speedTrace) } : {},
+    ...sanitizeDriftPlan(row.drift) ? { drift: sanitizeDriftPlan(row.drift) } : {},
+    ...sanitizeDriftAnalysis(row.driftAnalysis) ? { driftAnalysis: sanitizeDriftAnalysis(row.driftAnalysis) } : {},
     tags
+  };
+}
+function sanitizeHrTrace(value) {
+  if (!Array.isArray(value)) return [];
+  const samples = [];
+  for (const item of value) {
+    if (item == null || typeof item !== "object") continue;
+    const row = item;
+    const tSec = finiteOrNull(row.tSec);
+    const hr = finiteOrNull(row.hr);
+    if (tSec == null || hr == null || tSec < 0 || hr <= 0) continue;
+    samples.push({ tSec, hr });
+  }
+  return samples;
+}
+function sanitizeSpeedTrace(value) {
+  if (!Array.isArray(value)) return [];
+  const samples = [];
+  for (const item of value) {
+    if (item == null || typeof item !== "object") continue;
+    const row = item;
+    const tSec = finiteOrNull(row.tSec);
+    const mph = finiteOrNull(row.mph);
+    if (tSec == null || mph == null || tSec < 0 || mph <= 0) continue;
+    samples.push({ tSec, mph });
+  }
+  return samples;
+}
+function sanitizeDriftPlan(value) {
+  if (value == null || typeof value !== "object") return null;
+  const row = value;
+  const warmupSec = finiteOrNull(row.warmupSec);
+  const testDurationSec = finiteOrNull(row.testDurationSec);
+  if (warmupSec == null || testDurationSec == null || warmupSec < 0 || testDurationSec <= 0) return null;
+  return {
+    warmupSec,
+    testDurationSec,
+    targetMph: finiteOrNull(row.targetMph),
+    targetHr: finiteOrNull(row.targetHr),
+    speedChanges: sanitizeSpeedTrace(row.speedChanges)
+  };
+}
+function sanitizeVerdict(value) {
+  if (value === "below" || value === "ceiling" || value === "above" || value === "unknown") return value;
+  return "unknown";
+}
+function sanitizeDriftAnalysis(value) {
+  if (value == null || typeof value !== "object") return null;
+  const row = value;
+  const warmupSec = finiteOrNull(row.warmupSec);
+  const testDurationSec = finiteOrNull(row.testDurationSec);
+  if (warmupSec == null || testDurationSec == null) return null;
+  return {
+    warmupSec,
+    testDurationSec,
+    targetMph: finiteOrNull(row.targetMph),
+    firstHalfAvgHr: finiteOrNull(row.firstHalfAvgHr),
+    secondHalfAvgHr: finiteOrNull(row.secondHalfAvgHr),
+    hrDriftBpm: finiteOrNull(row.hrDriftBpm),
+    hrDriftPct: finiteOrNull(row.hrDriftPct),
+    firstHalfRmssd: finiteOrNull(row.firstHalfRmssd),
+    secondHalfRmssd: finiteOrNull(row.secondHalfRmssd),
+    paHrDecouplingPct: finiteOrNull(row.paHrDecouplingPct),
+    verdict: sanitizeVerdict(row.verdict),
+    incomplete: row.incomplete === true,
+    speedStayedConstant: row.speedStayedConstant !== false,
+    hasSpeed: row.hasSpeed === true
   };
 }
 function sanitizeSteps(value) {

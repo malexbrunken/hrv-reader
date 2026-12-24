@@ -1,6 +1,6 @@
 # HRV Reader
 
-Resting heart-rate variability from a Garmin HRM 600 chest strap, in the browser, plus a ramp-test mode that estimates aerobic and anaerobic thresholds from DFA a1. The page talks to the strap with Web Bluetooth and keeps every session on the device. A demo mode generates synthetic beats so the whole flow works without hardware.
+Resting heart-rate variability from a Garmin HRM 600 chest strap, in the browser, plus a ramp-test mode that estimates aerobic and anaerobic thresholds from DFA a1 and a drift-test mode that estimates LT1 from steady-state cardiac drift. The page talks to the strap with Web Bluetooth and keeps every session on the device. A demo mode generates synthetic beats so the whole flow works without hardware.
 
 Nothing is uploaded to a server. Sessions are cached in `localStorage`. Chrome and Edge can also keep `hrv-data.json` in a folder you choose, such as Dropbox, OneDrive, or iCloud.
 
@@ -27,11 +27,19 @@ On a finished session with at least two minutes of RR, history plots DFA a1 with
 
 Warm up before you start; the default lead-in is only two easy minutes. Hold each treadmill speed for the coached step. Repeat the test another day before trusting the heart rates. **Preview a demo ramp** saves nothing until you ask; it draws a synthetic step test so the chart can be inspected without 20 minutes of running.
 
-Ramp tests and FIT imports stay off the resting HRV trend.
+Ramp tests, drift tests, and FIT imports stay off the resting HRV trend.
+
+## Drift test and LT1
+
+Choose **Drift test** on the measure page. The default protocol is a 15-minute warmup, then 60 minutes at 9.2 mph (6:31/mi). Warmup can be 0, 10, 15, or 20 minutes; the steady block can be 30, 45, or 60 minutes. Speed moves in 0.1 mph steps. An optional target heart rate is shown while you run. **Start timer only** runs the clock with no strap so a Garmin watch can hold the HRM 600.
+
+The live screen shows **Warmup**, **Test · First Half**, or **Test · Second Half**. During warmup, **Start Test Now** is a tall control if you are ready early. **−0.1 mph** and **+0.1 mph** record speed changes with timestamps. After the first half, the screen shows live heart rate, first-half average HR (locked), second-half average HR, and cardiac drift % `((HR2 − HR1) / HR1) × 100`. **Finish & Save** sits in a separate card and only opens a confirmation: **Keep recording**, **Stop & Save session**, or **Discard & lose data**. Recording continues until you confirm.
+
+A finished drift test stores first-half and second-half average HR, drift in bpm and percent, optional RMSSD for each half, and Pa:Hr decoupling when speed is present. Under 3.5% drift is **Below or at LT1**. 3.5–5.0% is **Right at LT1 ceiling**. Over 5.0% is **Above LT1**. History draws heart rate with warmup, first half, and second half shaded.
 
 ## Garmin FIT import
 
-History has **Import FIT**. A watch activity recorded with **Log HRV** on (Settings → System → Data Recording) and the chest strap connected to the watch contains HRV messages (FIT global message 78). Those RR intervals, in milliseconds, are analysed the same way and can be saved as a session. Record messages supply heart rate, speed, and power when the file has them. A file with no HRV messages — including a ride recorded with only heart rate — explains that Log HRV has to be on and that the strap has to be linked to the watch. The raw RR export for Kubios is unchanged.
+History has **Import FIT**. A watch activity recorded with **Log HRV** on (Settings → System → Data Recording) and the chest strap connected to the watch contains HRV messages (FIT global message 78). Those RR intervals, in milliseconds, are analysed the same way and can be saved as a session. Record messages supply heart rate, speed, and power when the file has them. A file with heart-rate records can also be imported as a **Drift test**, even without HRV messages: skip a warmup, set the test-block length, and preview first-half vs second-half drift before saving. If the file has speed, Pa:Hr decoupling is shown with a note that Garmin treadmill speed may be uncalibrated. A file with no heart rate and no HRV messages explains that Log HRV has to be on and that the strap has to be linked to the watch. The raw RR export for Kubios is unchanged.
 
 ## What the numbers mean
 

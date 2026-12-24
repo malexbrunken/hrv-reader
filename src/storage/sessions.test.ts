@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { createSession, computeHrv } from '../hrv/metrics'
-import { emptyTags, type Session } from '../model'
+import { emptyTags, isRestSession, type Session } from '../model'
 import {
   STORAGE_KEY,
   loadSessions,
@@ -191,6 +191,53 @@ describe('session storage', () => {
     expect(legacy[0]?.mode).toBeUndefined()
     expect(legacy[0]?.steps).toBeUndefined()
     expect(legacy[0]?.source).toBe('bluetooth')
+  })
+
+  it('keeps drift tests off the resting trend and round-trips drift fields', () => {
+    const drift = session({
+      id: 'drift',
+      startedAt: '2026-10-04T00:00:00.000Z',
+      mode: 'drift',
+      durationSec: 4500,
+      hrTrace: [
+        { tSec: 900, hr: 150 },
+        { tSec: 2700, hr: 156 },
+      ],
+      drift: {
+        warmupSec: 900,
+        testDurationSec: 3600,
+        targetMph: 9.2,
+        targetHr: 155,
+        speedChanges: [{ tSec: 0, mph: 9.2 }],
+      },
+      driftAnalysis: {
+        warmupSec: 900,
+        testDurationSec: 3600,
+        targetMph: 9.2,
+        firstHalfAvgHr: 150,
+        secondHalfAvgHr: 156,
+        hrDriftBpm: 6,
+        hrDriftPct: 4,
+        firstHalfRmssd: null,
+        secondHalfRmssd: null,
+        paHrDecouplingPct: null,
+        verdict: 'ceiling',
+        incomplete: false,
+        speedStayedConstant: true,
+        hasSpeed: true,
+      },
+    })
+    expect(isRestSession(drift)).toBe(false)
+    const store = memory()
+    saveSessions([drift], store)
+    expect(loadSessions(store)[0]).toMatchObject({
+      mode: 'drift',
+      drift: { targetMph: 9.2, warmupSec: 900 },
+      driftAnalysis: { hrDriftPct: 4, verdict: 'ceiling' },
+    })
+    const fromJson = readSessionText(sessionsToJson([drift]))
+    expect(fromJson[0]?.hrTrace).toEqual(drift.hrTrace)
+    expect(fromJson[0]?.mode).toBe('drift')
   })
 
   it('round-trips guided treadmill speeds on ramp steps', () => {

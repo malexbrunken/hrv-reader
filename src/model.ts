@@ -21,6 +21,47 @@ export interface SessionStep {
   endElapsedSec?: number
 }
 
+/** Heart-rate sample used by a drift test. `tSec` is seconds from the recording start. */
+export interface HrSample {
+  tSec: number
+  hr: number
+}
+
+/** Speed sample in mph. FIT treadmill speed may be uncalibrated. */
+export interface SpeedSample {
+  tSec: number
+  mph: number
+}
+
+export type DriftVerdictKind = 'below' | 'ceiling' | 'above' | 'unknown'
+
+/** Structured cardiac-drift result stored on a drift-test session. */
+export interface DriftAnalysis {
+  warmupSec: number
+  testDurationSec: number
+  targetMph: number | null
+  firstHalfAvgHr: number | null
+  secondHalfAvgHr: number | null
+  hrDriftBpm: number | null
+  hrDriftPct: number | null
+  firstHalfRmssd: number | null
+  secondHalfRmssd: number | null
+  paHrDecouplingPct: number | null
+  verdict: DriftVerdictKind
+  incomplete: boolean
+  speedStayedConstant: boolean
+  hasSpeed: boolean
+}
+
+/** Planned drift-test settings and recorded treadmill speed changes. */
+export interface DriftPlan {
+  warmupSec: number
+  testDurationSec: number
+  targetMph: number | null
+  targetHr: number | null
+  speedChanges: SpeedSample[]
+}
+
 /** Copy a ramp step, keeping guided-speed fields when they are present. */
 export function copySessionStep(step: SessionStep): SessionStep | null {
   const start =
@@ -71,19 +112,31 @@ export interface Session {
   /**
    * Absent on resting sessions saved before ramp tests existed.
    * `ramp` is a step test recorded for DFA a1 thresholds.
+   * `drift` is a steady-state cardiac-drift test for LT1.
    */
-  mode?: 'ramp'
+  mode?: 'ramp' | 'drift'
   /** Step marks for a ramp. Omitted on resting sessions and on most imports. */
   steps?: SessionStep[]
+  /** Per-sample heart rate, used when a drift test has HR without RR. */
+  hrTrace?: HrSample[]
+  /** Speed samples from a FIT file or the treadmill coach. */
+  speedTrace?: SpeedSample[]
+  /** Drift-test plan and speed-change log. */
+  drift?: DriftPlan
+  /** Cached drift metrics. History can also recompute them from traces. */
+  driftAnalysis?: DriftAnalysis
   tags: SessionTags
 }
 
-/** Resting measurements stay on the trend. Ramp tests and FIT imports do not. */
+/** Resting measurements stay on the trend. Ramp tests, drift tests, and FIT imports do not. */
 export function isRestSession(session: Session): boolean {
-  return session.mode !== 'ramp' && session.source !== 'fit'
+  return session.mode !== 'ramp' && session.mode !== 'drift' && session.source !== 'fit'
 }
 
 export function sessionOrigin(session: Session): string {
+  if (session.mode === 'drift' && session.source === 'fit') return 'FIT drift'
+  if (session.mode === 'drift' && session.source === 'demo') return 'Demo drift'
+  if (session.mode === 'drift') return 'Drift'
   if (session.source === 'fit') return 'FIT'
   if (session.mode === 'ramp' && session.source === 'demo') return 'Demo ramp'
   if (session.mode === 'ramp') return 'Ramp'

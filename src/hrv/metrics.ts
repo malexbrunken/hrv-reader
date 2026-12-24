@@ -1,4 +1,4 @@
-import type { Session, SessionTags } from '../model'
+import type { DriftAnalysis, DriftPlan, HrSample, Session, SessionTags, SpeedSample } from '../model'
 import { copySessionStep, emptyTags } from '../model'
 import { filterRrIntervals } from './filter'
 import { lfHfRatio } from './spectrum'
@@ -138,6 +138,10 @@ export function createSession(input: {
   mode?: Session['mode']
   steps?: Session['steps']
   beatTimesMs?: number[]
+  hrTrace?: HrSample[]
+  speedTrace?: SpeedSample[]
+  drift?: DriftPlan
+  driftAnalysis?: DriftAnalysis
 }): Session {
   const { summary } = input
   const steps = input.steps?.map(copySessionStep).filter((step): step is NonNullable<typeof step> => step != null)
@@ -166,7 +170,22 @@ export function createSession(input: {
     filteredRr: summary.filteredRr.slice(),
     ...(input.beatTimesMs && input.beatTimesMs.length > 0 ? { beatTimesMs: input.beatTimesMs.slice() } : {}),
     ...(input.mode === 'ramp' ? { mode: 'ramp' as const } : {}),
+    ...(input.mode === 'drift' ? { mode: 'drift' as const } : {}),
     ...(steps && steps.length > 0 ? { steps } : {}),
+    ...(input.hrTrace && input.hrTrace.length > 0 ? { hrTrace: input.hrTrace.slice() } : {}),
+    ...(input.speedTrace && input.speedTrace.length > 0 ? { speedTrace: input.speedTrace.slice() } : {}),
+    ...(input.drift ? { drift: copyDriftPlan(input.drift) } : {}),
+    ...(input.driftAnalysis ? { driftAnalysis: { ...input.driftAnalysis } } : {}),
     tags: input.tags ?? emptyTags(),
+  }
+}
+
+function copyDriftPlan(plan: DriftPlan): DriftPlan {
+  return {
+    warmupSec: plan.warmupSec,
+    testDurationSec: plan.testDurationSec,
+    targetMph: plan.targetMph,
+    targetHr: plan.targetHr,
+    speedChanges: plan.speedChanges.map((change) => ({ tSec: change.tSec, mph: change.mph })),
   }
 }
