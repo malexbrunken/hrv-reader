@@ -45,6 +45,12 @@ export function DfaAnalysis({
   )
   const used = analysis.windows.filter((window) => !window.excluded).length
   const showSpeeds = rows.some((row) => row.actualMph != null || row.targetMph != null)
+  const guided = (steps?.length ?? 0) > 0
+  const lt1Hit = guided ? ramp.lt1 : analysis.lt1
+  const lt2Hit = guided ? ramp.lt2 : analysis.lt2
+  const invertedHr = lt1Hit.hr != null && lt2Hit.hr != null && lt1Hit.hr >= lt2Hit.hr
+  const shownLt1 = invertedHr ? { hr: null, method: null, reached: false } : lt1Hit
+  const shownLt2 = invertedHr ? { hr: null, method: null, reached: false } : lt2Hit
 
   return (
     <section className="analysis" aria-labelledby={headingId}>
@@ -60,20 +66,22 @@ export function DfaAnalysis({
           <div className="metrics threshold-metrics">
             <ThresholdCard
               label="Aerobic threshold (LT1)"
-              hit={ramp.lt1.reached ? ramp.lt1 : analysis.lt1}
+              hit={shownLt1}
               speed={ramp.lt1Speed.label}
               detail="DFA a1 = 0.75"
             />
             <ThresholdCard
               label="Anaerobic threshold (LT2)"
-              hit={ramp.lt2.reached ? ramp.lt2 : analysis.lt2}
+              hit={shownLt2}
               speed={ramp.lt2Speed.label}
               detail="DFA a1 = 0.5. Less reliable than LT1."
             />
           </div>
-          <p className={analysis.confidence === 'ok' ? 'hint' : 'warn-inline'} role="status">
+          <p className={analysis.confidence === 'ok' && !ramp.speedNote && !invertedHr ? 'hint' : 'warn-inline'} role="status">
             {analysis.note}
             {ramp.usedLeadInFilter ? ' Lead-in windows are left out of the speed fit.' : ''}
+            {ramp.speedNote ? ` ${ramp.speedNote}` : ''}
+            {invertedHr ? ' LT1 heart rate was not below LT2, so the heart-rate estimates are uncertain.' : ''}
           </p>
           <p className="hint">
             {used} of {analysis.windows.length} windows used. A window is set aside when more than 5% of its beats were

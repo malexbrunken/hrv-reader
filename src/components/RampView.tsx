@@ -122,8 +122,10 @@ export function RampView({
   const [notice, setNotice] = useState<string | null>(null)
   const [saved, setSaved] = useState(false)
   const [beat, setBeat] = useState(0)
+  const [recordedBeats, setRecordedBeats] = useState(0)
   const [muted, setMuted] = useState(readMuted)
   const [timerOnly, setTimerOnly] = useState(false)
+  const [confirmingFinish, setConfirmingFinish] = useState(false)
 
   const recordingRef = useRef(false)
   const startedAtRef = useRef(0)
@@ -203,6 +205,7 @@ export function RampView({
     })
     setDraft(session)
     setElapsed(elapsedSec)
+    setConfirmingFinish(false)
     setPhase('review')
     setError(reason ?? null)
   }, [source, deviceName, batteryPercent])
@@ -222,7 +225,8 @@ export function RampView({
     if (!planned) {
       liveStepsRef.current = closed
       setLiveSteps(closed)
-      finishRef.current()
+      if (auto) finishRef.current()
+      else setConfirmingFinish(true)
       return
     }
     const next: LiveRampStep = {
@@ -253,6 +257,7 @@ export function RampView({
       rawRef.current.push(interval)
       beatTimesRef.current.push(wall)
     }
+    setRecordedBeats(rawRef.current.length)
   }), [subscribe])
 
   useEffect(() => {
@@ -305,6 +310,8 @@ export function RampView({
     setError(null)
     setNotice(null)
     setSaved(false)
+    setRecordedBeats(0)
+    setConfirmingFinish(false)
     setPhase('recording')
   }
 
@@ -344,6 +351,8 @@ export function RampView({
     setDfa(null)
     setElapsed(0)
     setError(null)
+    setRecordedBeats(0)
+    setConfirmingFinish(false)
     setTimerOnly(false)
     timerOnlyRef.current = false
     setPhase('setup')
@@ -439,10 +448,10 @@ export function RampView({
           ) : null}
           <div className="nudge-row">
             <button type="button" className="ghost nudge" onClick={() => nudge(-0.1)} aria-label="Record 0.1 mph slower">
-              −0.1
+              −0.1 mph
             </button>
             <button type="button" className="ghost nudge" onClick={() => nudge(0.1)} aria-label="Record 0.1 mph faster">
-              +0.1
+              +0.1 mph
             </button>
           </div>
 
@@ -509,18 +518,16 @@ export function RampView({
             </p>
           </div>
 
-          <div className="actions ramp-actions">
-            <button type="button" className="primary" onClick={() => advance((Date.now() - startedAtRef.current) / 1000, false)}>
-              Next step
+          <div className="ramp-primary-actions">
+            <button
+              type="button"
+              className="primary ramp-next-step"
+              onClick={() => advance((Date.now() - startedAtRef.current) / 1000, false)}
+            >
+              {nextPlanned ? 'Next step' : 'Finish ramp'}
             </button>
-            <button type="button" className="ghost" onClick={extendMinute}>
+            <button type="button" className="ghost ramp-extend" onClick={extendMinute}>
               Extend +1m
-            </button>
-            <button type="button" className="ghost" onClick={() => finish()}>
-              Finish & Save
-            </button>
-            <button type="button" className="ghost" onClick={discard}>
-              Discard
             </button>
           </div>
           {contact === false ? (
@@ -533,7 +540,49 @@ export function RampView({
             Keep this page in the foreground.
             {wake.supported ? (wake.held ? ' Screen wake lock is on.' : '') : ' This browser cannot keep the screen awake.'}
           </p>
+          <span className="visually-hidden" data-recorded-beats={recordedBeats}>
+            {recordedBeats} beats recorded
+          </span>
         </section>
+      ) : null}
+
+      {phase === 'recording' && current ? (
+        <section className="card ramp-end-card" aria-labelledby="ramp-end-heading">
+          <h2 id="ramp-end-heading">End session</h2>
+          <p className="hint">
+            Finish stays here, away from Next step. Recording keeps running until you confirm.
+          </p>
+          <button type="button" className="ghost danger ramp-finish" onClick={() => setConfirmingFinish(true)}>
+            Finish & Save
+          </button>
+        </section>
+      ) : null}
+
+      {phase === 'recording' && confirmingFinish ? (
+        <div className="ramp-finish-overlay" role="presentation">
+          <section
+            className="card ramp-finish-panel"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="ramp-finish-heading"
+          >
+            <h2 id="ramp-finish-heading">Still recording</h2>
+            <p>
+              The timer and heart-rate recording have not stopped. Keep recording to go back with every beat saved.
+            </p>
+            <div className="ramp-finish-choices">
+              <button type="button" className="primary ramp-keep" onClick={() => setConfirmingFinish(false)}>
+                Keep recording
+              </button>
+              <button type="button" className="ghost ramp-stop-save" onClick={() => finish()}>
+                Stop & Save session
+              </button>
+              <button type="button" className="ghost danger ramp-discard" onClick={discard}>
+                Discard & lose data
+              </button>
+            </div>
+          </section>
+        </div>
       ) : null}
 
       {phase === 'review' && draft ? (

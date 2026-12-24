@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import type { DfaWindow } from '../hrv/dfa'
+import { generateRampSeries } from '../hrv/simulate'
 import type { SessionStep } from '../model'
 import {
   estimateRampThresholds,
   estimateSpeedAtThreshold,
+  guardThresholdPhysiology,
   normalizeRampSteps,
   speedAtTime,
   summarizeRampSteps,
@@ -113,22 +115,33 @@ describe('step aggregation', () => {
 })
 
 describe('LT1 and LT2 speed', () => {
-  it('estimates threshold speed from clean non-lead-in windows', () => {
-    const lead = beatsAt(118, 0, 120)
-    const first = beatsAt(135, 120, 300)
-    const second = beatsAt(150, 300, 480)
-    const third = beatsAt(168, 480, 660)
-    const rr = [...lead.rr, ...first.rr, ...second.rr, ...third.rr]
-    const beatTimesMs = [...lead.times, ...first.times, ...second.times, ...third.times]
-    const result = estimateRampThresholds(rr, beatTimesMs, guidedSteps(), 660)
-    expect(result.usedLeadInFilter).toBe(true)
-    if (result.lt1.hr != null) {
-      expect(result.lt1Speed.mph).not.toBeNull()
-      expect(result.lt1Speed.label).toMatch(/mph/)
-    }
-    if (result.lt2.hr != null) {
-      expect(result.lt2Speed.mph).not.toBeNull()
-    }
+  it('estimates threshold speed from a downward ramp and keeps LT1 slower than LT2', () => {
+    const ramp = generateRampSeries()
+    const speeds = [8.0, 8.5, 9.0, 9.5, 10.0, 10.6]
+    const durationSec = Math.max(1, Math.round((ramp.beatTimesMs[ramp.beatTimesMs.length - 1] ?? 1000) / 1000))
+    const steps: SessionStep[] = ramp.steps.map((mark, index) => {
+      const next = ramp.steps[index + 1]
+      const mph = speeds[index] ?? 8
+      return {
+        startSec: mark.startSec,
+        index,
+        label: `Step ${index + 1}`,
+        isLeadIn: false,
+        targetMph: mph,
+        actualMph: mph,
+        startElapsedSec: mark.startSec,
+        endElapsedSec: next?.startSec ?? durationSec,
+      }
+    })
+    const result = estimateRampThresholds(ramp.rr, ramp.beatTimesMs, steps, durationSec)
+    expect(result.lt1.hr).not.toBeNull()
+    expect(result.lt2.hr).not.toBeNull()
+    expect(result.lt1.hr ?? 0).toBeLessThan(result.lt2.hr ?? 0)
+    expect(result.lt1Speed.mph).not.toBeNull()
+    expect(result.lt2Speed.mph).not.toBeNull()
+    expect(result.lt1Speed.mph ?? 99).toBeLessThan(result.lt2Speed.mph ?? 0)
+    expect(result.lt1Speed.label).toMatch(/mph/)
+    expect(result.lt2Speed.label).toMatch(/mph/)
   })
 
   it('interpolates speed when alpha crosses 0.75 and 0.50', () => {
@@ -151,5 +164,111 @@ describe('LT1 and LT2 speed', () => {
     expect(lt1.pace).toBe('6:15/mi')
     expect(lt2.mph).toBe(10.5)
     expect(lt2.label).toContain('mph')
+    expect(lt1.mph ?? 0).toBeLessThan(lt2.mph ?? 0)
+  })
+
+  it('keeps LT1 slower than LT2 on a clean downward ramp', () => {
+    const alphaPoints = [
+      { alpha: 0.95, mph: 8.0 },
+      { alpha: 0.86, mph: 8.5 },
+      { alpha: 0.78, mph: 9.0 },
+      { alpha: 0.72, mph: 9.5 },
+      { alpha: 0.64, mph: 9.7 },
+      { alpha: 0.55, mph: 10.0 },
+      { alpha: 0.48, mph: 10.3 },
+      { alpha: 0.41, mph: 10.6 },
+    ]
+    const hrPoints = [
+      { hr: 132, mph: 8.0 },
+      { hr: 141, mph: 8.5 },
+      { hr: 149, mph: 9.0 },
+      { hr: 156, mph: 9.5 },
+      { hr: 163, mph: 10.0 },
+      { hr: 171, mph: 10.6 },
+    ]
+    const lt1 = estimateSpeedAtThreshold(alphaPoints, hrPoints, { hr: 154, method: 'crossing', reached: true }, 0.75, true)
+    const lt2 = estimateSpeedAtThreshold(alphaPoints, hrPoints, { hr: 169, method: 'crossing', reached: true }, 0.5, true)
+    expect(lt1.mph).not.toBeNull()
+    expect(lt2.mph).not.toBeNull()
+    expect(lt1.mph ?? 99).toBeLessThan(lt2.mph ?? 0)
+    expect(lt1.uncertain).toBe(false)
+    expect(lt2.uncertain).toBe(false)
+  })
+
+  it('suppresses inverted or upward-sloping speed estimates', () => {
+    const noisy = [
+      { alpha: 0.7, mph: 9.5 },
+      { alpha: 0.62, mph: 9.7 },
+      { alpha: 0.48, mph: 9.7 },
+      { alpha: 0.66, mph: 10.0 },
+      { alpha: 0.8, mph: 10.3 },
+      { alpha: 0.72, mph: 10.6 },
+      { alpha: 0.68, mph: 10.9 },
+      { alpha: 0.55, mph: 11.2 },
+    ]
+    const hrPoints = [
+      { hr: 150, mph: 9.5 },
+      { hr: 164, mph: 9.7 },
+      { hr: 170, mph: 10.3 },
+      { hr: 175, mph: 10.9 },
+    ]
+    const noisyLt1 = estimateSpeedAtThreshold(noisy, hrPoints, { hr: 164, method: 'crossing', reached: true }, 0.75, true)
+    const noisyLt2 = estimateSpeedAtThreshold(noisy, hrPoints, { hr: 175, method: 'crossing', reached: true }, 0.5, true)
+    const noisyPaired = guardThresholdPhysiology(
+      { hr: 164, method: 'crossing', reached: true },
+      { hr: 175, method: 'crossing', reached: true },
+      noisyLt1,
+      noisyLt2,
+      true,
+      noisy,
+    )
+    expect(noisyPaired.lt1Speed.mph).toBeNull()
+    expect(noisyPaired.lt2Speed.mph).toBeNull()
+    expect(noisyPaired.lt1Speed.label).toBe('Speed uncertain')
+    expect(noisyPaired.lt2Speed.label).toBe('Speed uncertain')
+    expect((noisyPaired.lt1Speed.mph ?? 0) > (noisyPaired.lt2Speed.mph ?? 0)).toBe(false)
+    expect(noisyPaired.speedNote).toMatch(/uncertain/i)
+
+    const upward = [
+      { alpha: 0.55, mph: 9.5 },
+      { alpha: 0.62, mph: 9.7 },
+      { alpha: 0.7, mph: 10.0 },
+      { alpha: 0.78, mph: 10.3 },
+      { alpha: 0.85, mph: 10.6 },
+    ]
+    const upLt1 = estimateSpeedAtThreshold(upward, hrPoints, { hr: 164, method: 'regression', reached: true }, 0.75, true)
+    const upLt2 = estimateSpeedAtThreshold(upward, hrPoints, { hr: 175, method: 'regression', reached: true }, 0.5, true)
+    const upPaired = guardThresholdPhysiology(
+      { hr: 164, method: 'regression', reached: true },
+      { hr: 175, method: 'regression', reached: true },
+      upLt1,
+      upLt2,
+      true,
+      upward,
+    )
+    expect(upPaired.lt1Speed.mph).toBeNull()
+    expect(upPaired.lt2Speed.mph).toBeNull()
+    expect(upPaired.lt1Speed.label).toBe('Speed uncertain')
+    expect(upPaired.lt2Speed.label).toBe('Speed uncertain')
+    expect(upPaired.speedNote).toMatch(/did not fall as treadmill speed rose|uncertain/i)
+  })
+
+  it('hides inverted LT1 and LT2 heart rates', () => {
+    const guarded = guardThresholdPhysiology(
+      { hr: 175, method: 'crossing', reached: true },
+      { hr: 164, method: 'crossing', reached: true },
+      { mph: 9.7, pace: '6:11/mi', label: '9.7 mph · 6:11/mi', uncertain: false },
+      { mph: 10.9, pace: '5:30/mi', label: '10.9 mph · 5:30/mi', uncertain: false },
+      true,
+      [
+        { alpha: 0.9, mph: 9.5 },
+        { alpha: 0.7, mph: 10.3 },
+        { alpha: 0.5, mph: 10.9 },
+      ],
+    )
+    expect(guarded.lt1.hr).toBeNull()
+    expect(guarded.lt2.hr).toBeNull()
+    expect(guarded.lt1.reached).toBe(false)
+    expect(guarded.lt2.reached).toBe(false)
   })
 })
