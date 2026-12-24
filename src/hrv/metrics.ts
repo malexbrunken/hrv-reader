@@ -1,5 +1,5 @@
 import type { Session, SessionTags } from '../model'
-import { emptyTags } from '../model'
+import { copySessionStep, emptyTags } from '../model'
 import { filterRrIntervals } from './filter'
 import { lfHfRatio } from './spectrum'
 import { mean, sampleStd } from './stats'
@@ -140,7 +140,7 @@ export function createSession(input: {
   beatTimesMs?: number[]
 }): Session {
   const { summary } = input
-  const steps = input.steps?.filter((step) => Number.isFinite(step.startSec) && step.startSec >= 0)
+  const steps = input.steps?.map(copySessionStep).filter((step): step is NonNullable<typeof step> => step != null)
   return {
     id: input.id ?? crypto.randomUUID(),
     startedAt: input.startedAt,
@@ -166,7 +166,7 @@ export function createSession(input: {
     filteredRr: summary.filteredRr.slice(),
     ...(input.beatTimesMs && input.beatTimesMs.length > 0 ? { beatTimesMs: input.beatTimesMs.slice() } : {}),
     ...(input.mode === 'ramp' ? { mode: 'ramp' as const } : {}),
-    ...(steps && steps.length > 0 ? { steps: steps.map((step) => ({ startSec: step.startSec })) } : {}),
+    ...(steps && steps.length > 0 ? { steps } : {}),
     tags: input.tags ?? emptyTags(),
   }
 }

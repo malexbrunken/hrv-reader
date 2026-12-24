@@ -74,6 +74,25 @@ function filterRrIntervals(rr) {
   };
 }
 
+// src/model.ts
+function copySessionStep(step) {
+  const start = typeof step.startElapsedSec === "number" && Number.isFinite(step.startElapsedSec) ? step.startElapsedSec : step.startSec;
+  if (!Number.isFinite(start) || start < 0) return null;
+  const next = { startSec: start };
+  if (typeof step.index === "number" && Number.isFinite(step.index)) next.index = step.index;
+  if (typeof step.label === "string" && step.label.trim()) next.label = step.label.trim().slice(0, 40);
+  if (step.isLeadIn === true) next.isLeadIn = true;
+  if (typeof step.targetMph === "number" && Number.isFinite(step.targetMph)) next.targetMph = step.targetMph;
+  if (typeof step.actualMph === "number" && Number.isFinite(step.actualMph)) next.actualMph = step.actualMph;
+  if (typeof step.startElapsedSec === "number" && Number.isFinite(step.startElapsedSec) && step.startElapsedSec >= 0) {
+    next.startElapsedSec = step.startElapsedSec;
+  }
+  if (typeof step.endElapsedSec === "number" && Number.isFinite(step.endElapsedSec) && step.endElapsedSec >= start) {
+    next.endElapsedSec = step.endElapsedSec;
+  }
+  return next;
+}
+
 // src/storage/sessions.ts
 var ROLLING_WINDOW_MS = 7 * 24 * 60 * 60 * 1e3;
 function finiteOrNull(value) {
@@ -162,9 +181,20 @@ function sanitizeSteps(value) {
       continue;
     }
     if (item == null || typeof item !== "object") continue;
-    const start = finiteOrNull(item.startSec);
+    const row = item;
+    const start = finiteOrNull(row.startSec) ?? finiteOrNull(row.startElapsedSec);
     if (start == null || start < 0) continue;
-    steps.push({ startSec: start });
+    const copied = copySessionStep({
+      startSec: start,
+      index: finiteOrNull(row.index) ?? void 0,
+      label: typeof row.label === "string" ? row.label : void 0,
+      isLeadIn: row.isLeadIn === true,
+      targetMph: finiteOrNull(row.targetMph) ?? void 0,
+      actualMph: finiteOrNull(row.actualMph) ?? void 0,
+      startElapsedSec: finiteOrNull(row.startElapsedSec) ?? void 0,
+      endElapsedSec: finiteOrNull(row.endElapsedSec) ?? void 0
+    });
+    if (copied) steps.push(copied);
   }
   if (steps.length === 0) return void 0;
   steps.sort((a, b) => a.startSec - b.startSec);

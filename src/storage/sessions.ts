@@ -1,5 +1,5 @@
 import { filterRrIntervals } from '../hrv/filter'
-import type { Session, SessionTags } from '../model'
+import { copySessionStep, type Session, type SessionStep, type SessionTags } from '../model'
 
 export const STORAGE_KEY = 'hrv-reader.sessions.v1'
 export const ROLLING_WINDOW_MS = 7 * 24 * 60 * 60 * 1000
@@ -155,18 +155,29 @@ export function sanitizeSession(value: unknown): Session | null {
   }
 }
 
-function sanitizeSteps(value: unknown): { startSec: number }[] | undefined {
+function sanitizeSteps(value: unknown): SessionStep[] | undefined {
   if (!Array.isArray(value)) return undefined
-  const steps: { startSec: number }[] = []
+  const steps: SessionStep[] = []
   for (const item of value) {
     if (typeof item === 'number' && Number.isFinite(item) && item >= 0) {
       steps.push({ startSec: item })
       continue
     }
     if (item == null || typeof item !== 'object') continue
-    const start = finiteOrNull((item as { startSec?: unknown }).startSec)
+    const row = item as Record<string, unknown>
+    const start = finiteOrNull(row.startSec) ?? finiteOrNull(row.startElapsedSec)
     if (start == null || start < 0) continue
-    steps.push({ startSec: start })
+    const copied = copySessionStep({
+      startSec: start,
+      index: finiteOrNull(row.index) ?? undefined,
+      label: typeof row.label === 'string' ? row.label : undefined,
+      isLeadIn: row.isLeadIn === true,
+      targetMph: finiteOrNull(row.targetMph) ?? undefined,
+      actualMph: finiteOrNull(row.actualMph) ?? undefined,
+      startElapsedSec: finiteOrNull(row.startElapsedSec) ?? undefined,
+      endElapsedSec: finiteOrNull(row.endElapsedSec) ?? undefined,
+    })
+    if (copied) steps.push(copied)
   }
   if (steps.length === 0) return undefined
   steps.sort((a, b) => a.startSec - b.startSec)

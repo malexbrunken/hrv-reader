@@ -25,6 +25,7 @@ type View = 'measure' | 'history'
 
 export default function App() {
   const [view, setView] = useState<View>(() => (window.location.hash === '#history' ? 'history' : 'measure'))
+  const [rampBusy, setRampBusy] = useState(false)
   const [sessions, setSessions] = useState<Session[]>(() => applyTombstones(loadSessions(), loadTombstones()))
   const sessionsRef = useRef(sessions)
   sessionsRef.current = sessions
@@ -110,7 +111,7 @@ export default function App() {
       <a className="skip" href="#content">
         Skip to content
       </a>
-      <header className="top">
+      <header className={`top${rampBusy ? ' compact' : ''}`}>
         <div className="wrap top-row">
           <a className="brand" href="#measure">
             <Pulse />
@@ -129,28 +130,34 @@ export default function App() {
           </nav>
         </div>
       </header>
-      <main id="content" className="wrap">
-        <BrowserBanner />
-        <CloudSyncCard
-          status={cloud.status}
-          onPassphrase={cloud.setPassphrase}
-          onEnabled={cloud.setEnabled}
-        />
-        <FolderSyncCard
-          status={folder.status}
-          onChoose={() => void folder.chooseFolder()}
-          onReconnect={() => void folder.reconnect()}
-          onStop={() => void folder.stopSyncing()}
-        />
+      <main id="content" className={`wrap${rampBusy ? ' ramp-busy' : ''}`}>
+        {rampBusy ? null : (
+          <>
+            <BrowserBanner />
+            <CloudSyncCard
+              status={cloud.status}
+              onPassphrase={cloud.setPassphrase}
+              onEnabled={cloud.setEnabled}
+            />
+            <FolderSyncCard
+              status={folder.status}
+              onChoose={() => void folder.chooseFolder()}
+              onReconnect={() => void folder.reconnect()}
+              onStop={() => void folder.stopSyncing()}
+            />
+          </>
+        )}
         <div hidden={view !== 'measure'}>
-          <MeasureView onSave={saveOne} />
+          <MeasureView onSave={saveOne} onBusyChange={setRampBusy} />
         </div>
         <div hidden={view !== 'history'}>
           <HistoryView sessions={sessions} onChange={persist} onDelete={deleteSession} />
         </div>
-        <footer>
-          <p>Cloud sync shares history with your phone. A folder is an optional file backup, not an upload by itself.</p>
-        </footer>
+        {rampBusy ? null : (
+          <footer>
+            <p>Cloud sync shares history with your phone. A folder is an optional file backup, not an upload by itself.</p>
+          </footer>
+        )}
       </main>
     </>
   )

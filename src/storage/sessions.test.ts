@@ -193,6 +193,41 @@ describe('session storage', () => {
     expect(legacy[0]?.source).toBe('bluetooth')
   })
 
+  it('round-trips guided treadmill speeds on ramp steps', () => {
+    const ramp = session({
+      id: 'guided',
+      startedAt: '2026-10-03T00:00:00.000Z',
+      mode: 'ramp',
+      steps: [
+        {
+          startSec: 0,
+          index: 0,
+          label: 'Lead-in',
+          isLeadIn: true,
+          targetMph: 7.5,
+          actualMph: 7.5,
+          startElapsedSec: 0,
+          endElapsedSec: 120,
+        },
+        {
+          startSec: 120,
+          index: 1,
+          label: 'Step 1',
+          targetMph: 8,
+          actualMph: 8.1,
+          startElapsedSec: 120,
+          endElapsedSec: 300,
+        },
+      ],
+    })
+    const fromJson = readSessionText(sessionsToJson([ramp]))
+    expect(fromJson[0]?.steps).toEqual(ramp.steps)
+    const legacy = readSessionText(
+      JSON.stringify([{ ...ramp, steps: [{ startSec: 0 }, { startSec: 180 }] }]),
+    )
+    expect(legacy[0]?.steps).toEqual([{ startSec: 0 }, { startSec: 180 }])
+  })
+
   it('merges imports by id and skips duplicates', () => {
     const older = session({ id: 'a', startedAt: '2026-10-01T00:00:00.000Z' })
     const newer = session({ id: 'b', startedAt: '2026-10-02T00:00:00.000Z' })

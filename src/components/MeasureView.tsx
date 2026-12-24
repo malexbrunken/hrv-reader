@@ -35,7 +35,13 @@ type LinkState =
   | { kind: 'demo' }
   | { kind: 'device'; connection: StrapConnection }
 
-export function MeasureView({ onSave }: { onSave: (session: Session) => void }) {
+export function MeasureView({
+  onSave,
+  onBusyChange,
+}: {
+  onSave: (session: Session) => void
+  onBusyChange?: (busy: boolean) => void
+}) {
   const bluetoothSupported = isWebBluetoothSupported()
   const browserKind = currentBrowserKind(bluetoothSupported)
   const [link, setLink] = useState<LinkState>({ kind: 'idle' })
@@ -45,6 +51,10 @@ export function MeasureView({ onSave }: { onSave: (session: Session) => void }) 
   const [durationSec, setDurationSec] = useState(120)
   const [mode, setMode] = useState<'rest' | 'ramp'>('rest')
   const [rampBusy, setRampBusy] = useState(false)
+  const setRampBusyAndNotify = (busy: boolean) => {
+    setRampBusy(busy)
+    onBusyChange?.(busy)
+  }
   const [phase, setPhase] = useState<Phase>('setup')
   const [liveHr, setLiveHr] = useState<number | null>(null)
   const [contact, setContact] = useState<boolean | null>(null)
@@ -316,6 +326,7 @@ export function MeasureView({ onSave }: { onSave: (session: Session) => void }) 
           </label>
         </div>
       )}
+      {rampBusy ? null : (
       <section className="card" aria-labelledby="strap-heading">
         <div className="card-head">
           <h2 id="strap-heading">Strap</h2>
@@ -399,6 +410,7 @@ export function MeasureView({ onSave }: { onSave: (session: Session) => void }) 
           </p>
         ) : null}
       </section>
+      )}
 
       {mode === 'ramp' ? (
         <RampView
@@ -409,7 +421,7 @@ export function MeasureView({ onSave }: { onSave: (session: Session) => void }) 
           heartRateSilent={heartRateSilent}
           subscribe={subscribe}
           onSave={onSave}
-          onBusyChange={setRampBusy}
+          onBusyChange={setRampBusyAndNotify}
         />
       ) : null}
 

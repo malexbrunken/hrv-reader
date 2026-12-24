@@ -3,6 +3,8 @@ import type { DfaWindow } from '../hrv/dfa'
 import { LT1_ALPHA, LT2_ALPHA } from '../hrv/dfa'
 import { fmt, formatElapsed } from '../format'
 import type { SessionStep } from '../model'
+import { normalizeRampSteps, speedAtTime } from '../ramp/analysis'
+import { formatSpeedPace } from '../ramp/speed'
 
 const WIDTH = 720
 const HEIGHT = 320
@@ -11,12 +13,15 @@ const MARGIN = { left: 46, right: 46, top: 22, bottom: 36 }
 export function DfaChart({
   windows,
   steps,
+  durationSec,
 }: {
   windows: DfaWindow[]
   steps?: SessionStep[]
+  durationSec?: number
 }) {
   const [hover, setHover] = useState<DfaWindow | null>(null)
   const plotted = windows.filter((window) => window.alpha != null || window.hr != null)
+  const rampSteps = normalizeRampSteps(steps, durationSec ?? plotted[plotted.length - 1]?.tSec ?? 0)
   if (plotted.length === 0) {
     return <p className="empty">A two-minute window will draw the trace.</p>
   }
@@ -24,7 +29,7 @@ export function DfaChart({
   const plotW = WIDTH - MARGIN.left - MARGIN.right
   const plotH = HEIGHT - MARGIN.top - MARGIN.bottom
   const times = plotted.map((window) => window.tSec)
-  for (const step of steps ?? []) times.push(step.startSec)
+  for (const step of rampSteps) times.push(step.startElapsedSec)
   const tMin = Math.min(...times)
   const tMax = Math.max(...times, tMin + 1)
   const alphas = plotted.flatMap((window) => (window.alpha == null ? [] : [window.alpha]))
@@ -99,11 +104,11 @@ export function DfaChart({
         <text className="tick" x={MARGIN.left + 4} y={yAlpha(LT2_ALPHA) - 4}>
           0.5 LT2
         </text>
-        {(steps ?? []).map((step, index) => (
-          <g key={`${step.startSec}-${index}`}>
-            <line className="step-line" x1={xOf(step.startSec)} x2={xOf(step.startSec)} y1={MARGIN.top} y2={HEIGHT - MARGIN.bottom} />
-            <text className="tick" x={xOf(step.startSec) + 4} y={MARGIN.top + 10}>
-              {index + 1}
+        {rampSteps.map((step, index) => (
+          <g key={`${step.startElapsedSec}-${index}`}>
+            <line className="step-line" x1={xOf(step.startElapsedSec)} x2={xOf(step.startElapsedSec)} y1={MARGIN.top} y2={HEIGHT - MARGIN.bottom} />
+            <text className="tick" x={xOf(step.startElapsedSec) + 4} y={MARGIN.top + 10}>
+              {step.actualMph != null ? step.actualMph.toFixed(1) : index + 1}
             </text>
           </g>
         ))}
@@ -130,8 +135,12 @@ export function DfaChart({
       </svg>
       <figcaption className="hint">
         {hover
-          ? `${formatElapsed(hover.tSec)} · DFA a1 ${fmt(hover.alpha, 2)} · ${fmt(hover.hr, 0)} bpm · ${hover.artifactPct.toFixed(1)}% corrected${hover.excluded ? ' · set aside' : ''}`
-          : 'Green is DFA a1, red is heart rate. Grey points were set aside. Drag across the trace for a window.'}
+          ? `${formatElapsed(hover.tSec)} · DFA a1 ${fmt(hover.alpha, 2)} · ${fmt(hover.hr, 0)} bpm · ${hover.artifactPct.toFixed(1)}% corrected${
+              speedAtTime(rampSteps, hover.tSec) != null ? ` · ${formatSpeedPace(speedAtTime(rampSteps, hover.tSec))}` : ''
+            }${hover.excluded ? ' · set aside' : ''}`
+          : rampSteps.some((step) => step.actualMph != null)
+            ? 'Green is DFA a1, red is heart rate. Step marks show treadmill mph. Drag across the trace for a window.'
+            : 'Green is DFA a1, red is heart rate. Grey points were set aside. Drag across the trace for a window.'}
       </figcaption>
       <div className="legend" aria-hidden="true">
         <span>

@@ -1,24 +1,94 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
-import { fmt, formatElapsed } from '../format'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { fmt, formatCountdown, formatElapsed } from '../format'
 import { HEART_RATE_SILENCE_WARNING } from '../bluetooth/monitor'
 import type { HeartRateMeasurement } from '../hrv/parseHeartRate'
 import { DFA_LIVE_EVERY_SEC, DFA_WINDOW_SEC, latestDfaWindow, type DfaWindow } from '../hrv/dfa'
 import { computeHrv, createSession } from '../hrv/metrics'
 import { generateRampSeries } from '../hrv/simulate'
 import { mean } from '../hrv/stats'
-import type { Session } from '../model'
+import type { Session, SessionStep } from '../model'
+import { playRampBeep, unlockRampAudio } from '../ramp/audio'
+import {
+  buildRampPlan,
+  clampLeadInMin,
+  clampStepCount,
+  clampStepMin,
+  CUSTOM_INCREMENTS_MPH,
+  defaultRampProtocol,
+  formatMph,
+  formatPace,
+  formatSpeedPace,
+  LEAD_IN_MINUTES,
+  nudgeMph,
+  plannedStepCount,
+  roundMph,
+  STEP_MINUTES,
+  stepProgressLabel,
+  type PlannedRampStep,
+  type RampProtocol,
+  type RampProtocolMode,
+} from '../ramp/speed'
 import { DfaAnalysis, ThresholdGuide } from './DfaAnalysis'
 import { TagEditor } from './TagEditor'
 import { useScreenWakeLock } from './useWakeLock'
 
-const AUTO_STEPS = [
-  { sec: 0, label: 'Off' },
-  { sec: 180, label: '3 min' },
-  { sec: 240, label: '4 min' },
-  { sec: 300, label: '5 min' },
-] as const
+const MUTE_KEY = 'hrv-reader.ramp-mute.v1'
 
 type Phase = 'setup' | 'recording' | 'review'
+
+interface LiveRampStep extends PlannedRampStep {
+  actualMph: number
+  startElapsedSec: number
+  endElapsedSec: number | null
+}
+
+function readMuted(): boolean {
+  try {
+    return localStorage.getItem(MUTE_KEY) === '1'
+  } catch {
+    return false
+  }
+}
+
+function writeMuted(muted: boolean) {
+  try {
+    localStorage.setItem(MUTE_KEY, muted ? '1' : '0')
+  } catch {
+    /* ignore quota */
+  }
+}
+
+function toSessionSteps(steps: LiveRampStep[], durationSec: number): SessionStep[] {
+  return steps.map((step, index) => ({
+    startSec: step.startElapsedSec,
+    index: step.index,
+    label: step.label,
+    isLeadIn: step.isLeadIn,
+    targetMph: step.targetMph,
+    actualMph: step.actualMph,
+    startElapsedSec: step.startElapsedSec,
+    endElapsedSec: step.endElapsedSec ?? (index === steps.length - 1 ? durationSec : step.startElapsedSec),
+  }))
+}
+
+function demoSteps(raw: { startSec: number }[], durationSec: number): SessionStep[] {
+  const plan = buildRampPlan({ ...defaultRampProtocol(), leadInMin: 0, stepMin: 4 })
+  return raw.map((mark, index) => {
+    const planned = plan[index]
+    const next = raw[index + 1]
+    const mph = planned?.targetMph ?? 8
+    return {
+      startSec: mark.startSec,
+      index,
+      label: planned?.label ?? `Step ${index + 1}`,
+      isLeadIn: false,
+      targetMph: mph,
+      actualMph: mph,
+      startElapsedSec: mark.startSec,
+      endElapsedSec: next?.startSec ?? durationSec,
+    }
+  })
+}
 
 export function RampView({
   linked,
@@ -40,34 +110,63 @@ export function RampView({
   onBusyChange: (busy: boolean) => void
 }) {
   const [phase, setPhase] = useState<Phase>('setup')
+  const [protocol, setProtocol] = useState<RampProtocol>(() => defaultRampProtocol())
+  const [plan, setPlan] = useState<PlannedRampStep[]>(() => buildRampPlan(defaultRampProtocol()))
   const [liveHr, setLiveHr] = useState<number | null>(null)
   const [contact, setContact] = useState<boolean | null>(null)
   const [elapsed, setElapsed] = useState(0)
   const [dfa, setDfa] = useState<DfaWindow | null>(null)
-  const [steps, setSteps] = useState<number[]>([0])
-  const [autoSec, setAutoSec] = useState(0)
+  const [liveSteps, setLiveSteps] = useState<LiveRampStep[]>([])
   const [draft, setDraft] = useState<Session | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   const [saved, setSaved] = useState(false)
   const [beat, setBeat] = useState(0)
+  const [muted, setMuted] = useState(readMuted)
+  const [timerOnly, setTimerOnly] = useState(false)
 
   const recordingRef = useRef(false)
   const startedAtRef = useRef(0)
   const rawRef = useRef<number[]>([])
   const beatTimesRef = useRef<number[]>([])
   const hrSamplesRef = useRef<number[]>([])
-  const stepsRef = useRef<number[]>([0])
-  const autoRef = useRef(0)
+  const liveStepsRef = useRef<LiveRampStep[]>([])
   const lastDfaAtRef = useRef(0)
-  const hrRef = useRef<HTMLParagraphElement>(null)
+  const lastBeepSecRef = useRef<number | null>(null)
+  const mutedRef = useRef(muted)
+  const timerOnlyRef = useRef(false)
+  const hrRef = useRef<HTMLElement>(null)
+  const liveRef = useRef<HTMLElement>(null)
   const wake = useScreenWakeLock(phase === 'recording')
 
-  autoRef.current = autoSec
+  mutedRef.current = muted
+
+  const applyProtocol = useCallback((next: RampProtocol) => {
+    const cleaned: RampProtocol = {
+      ...next,
+      leadInMin: clampLeadInMin(next.leadInMin),
+      leadInMph: roundMph(next.leadInMph),
+      stepMin: clampStepMin(next.stepMin),
+      startMph: roundMph(next.startMph),
+      incrementMph: next.incrementMph,
+      stepCount: clampStepCount(next.stepCount),
+    }
+    setProtocol(cleaned)
+    setPlan(buildRampPlan(cleaned))
+  }, [])
 
   useEffect(() => {
     onBusyChange(phase !== 'setup')
   }, [phase, onBusyChange])
+
+  useEffect(() => {
+    if (phase !== 'recording') return
+    const frame = window.requestAnimationFrame(() => {
+      liveRef.current?.scrollIntoView({ block: 'start' })
+      window.scrollTo(0, 0)
+    })
+    return () => window.cancelAnimationFrame(frame)
+  }, [phase])
 
   useEffect(() => {
     const el = hrRef.current
@@ -81,6 +180,11 @@ export function RampView({
     if (!recordingRef.current) return
     recordingRef.current = false
     const elapsedSec = Math.max(1, (Date.now() - startedAtRef.current) / 1000)
+    const closed = liveStepsRef.current.map((step, index, all) =>
+      index === all.length - 1 && step.endElapsedSec == null ? { ...step, endElapsedSec: elapsedSec } : step,
+    )
+    liveStepsRef.current = closed
+    setLiveSteps(closed)
     const raw = rawRef.current.slice()
     const beatTimes = beatTimesRef.current.slice()
     const fallbackHr = mean(hrSamplesRef.current.filter((hr) => hr > 0))
@@ -88,14 +192,14 @@ export function RampView({
     const session = createSession({
       startedAt: new Date(startedAtRef.current).toISOString(),
       durationSec: elapsedSec,
-      source,
-      deviceName: source === 'demo' ? 'Simulated strap' : deviceName,
-      batteryPercent,
+      source: timerOnlyRef.current ? 'bluetooth' : source,
+      deviceName: timerOnlyRef.current ? 'Timer only' : source === 'demo' ? 'Simulated strap' : deviceName,
+      batteryPercent: timerOnlyRef.current ? null : batteryPercent,
       summary,
       rawRr: raw,
       beatTimesMs: beatTimes.length === raw.length ? beatTimes : undefined,
       mode: 'ramp',
-      steps: stepsRef.current.map((startSec) => ({ startSec })),
+      steps: toSessionSteps(closed, elapsedSec),
     })
     setDraft(session)
     setElapsed(elapsedSec)
@@ -105,6 +209,37 @@ export function RampView({
 
   const finishRef = useRef(finish)
   finishRef.current = finish
+
+  const advance = useCallback((atSec: number, auto: boolean) => {
+    const steps = liveStepsRef.current
+    const current = steps[steps.length - 1]
+    if (!current) return
+    if (atSec - current.startElapsedSec < 1 && !auto) return
+    const closed = steps.map((step, index) =>
+      index === steps.length - 1 ? { ...step, endElapsedSec: atSec } : step,
+    )
+    const planned = plan[closed.length]
+    if (!planned) {
+      liveStepsRef.current = closed
+      setLiveSteps(closed)
+      finishRef.current()
+      return
+    }
+    const next: LiveRampStep = {
+      ...planned,
+      actualMph: planned.targetMph,
+      startElapsedSec: atSec,
+      endElapsedSec: null,
+    }
+    const updated = [...closed, next]
+    liveStepsRef.current = updated
+    setLiveSteps(updated)
+    lastBeepSecRef.current = null
+    if (!mutedRef.current) playRampBeep('step')
+  }, [plan])
+
+  const advanceRef = useRef(advance)
+  advanceRef.current = advance
 
   useEffect(() => subscribe((measurement) => {
     setLiveHr(measurement.heartRateBpm)
@@ -121,7 +256,7 @@ export function RampView({
   }), [subscribe])
 
   useEffect(() => {
-    if (linked || !recordingRef.current) return
+    if (linked || !recordingRef.current || timerOnlyRef.current) return
     finishRef.current('The strap disconnected, so the ramp ended early. You can still save it.')
   }, [linked])
 
@@ -130,37 +265,40 @@ export function RampView({
     const id = window.setInterval(() => {
       const next = (Date.now() - startedAtRef.current) / 1000
       setElapsed((current) => (Math.floor(current) === Math.floor(next) ? current : next))
-      const marks = stepsRef.current
-      const last = marks[marks.length - 1] ?? 0
-      const every = autoRef.current
-      if (every > 0 && next - last >= every) markStep(next)
+      const current = liveStepsRef.current[liveStepsRef.current.length - 1]
+      if (current) {
+        const remaining = current.durationSec - (next - current.startElapsedSec)
+        const whole = Math.ceil(remaining - 1e-9)
+        if (!mutedRef.current && whole >= 1 && whole <= 3 && lastBeepSecRef.current !== whole) {
+          lastBeepSecRef.current = whole
+          playRampBeep('tick')
+        }
+        if (remaining <= 0) advanceRef.current(next, true)
+      }
       if (next >= DFA_WINDOW_SEC && next - lastDfaAtRef.current >= DFA_LIVE_EVERY_SEC) {
         lastDfaAtRef.current = next
         setDfa(latestDfaWindow(rawRef.current, { beatTimesMs: beatTimesRef.current }))
       }
-    }, 250)
+    }, 200)
     return () => window.clearInterval(id)
   }, [phase])
 
-  function markStep(atSec: number) {
-    const marks = stepsRef.current
-    const last = marks[marks.length - 1] ?? 0
-    if (atSec - last < 1) return
-    const next = [...marks, atSec]
-    stepsRef.current = next
-    setSteps(next)
-  }
-
-  function start() {
-    if (!linked) return
+  function start(withoutStrap: boolean) {
+    unlockRampAudio()
     rawRef.current = []
     beatTimesRef.current = []
     hrSamplesRef.current = []
-    stepsRef.current = [0]
     lastDfaAtRef.current = 0
+    lastBeepSecRef.current = null
     startedAtRef.current = Date.now()
     recordingRef.current = true
-    setSteps([0])
+    timerOnlyRef.current = withoutStrap
+    setTimerOnly(withoutStrap)
+    const first = plan[0]
+    if (!first) return
+    const initial: LiveRampStep[] = [{ ...first, actualMph: first.targetMph, startElapsedSec: 0, endElapsedSec: null }]
+    liveStepsRef.current = initial
+    setLiveSteps(initial)
     setElapsed(0)
     setDfa(null)
     setDraft(null)
@@ -186,7 +324,7 @@ export function RampView({
         rawRr: ramp.rr,
         beatTimesMs: ramp.beatTimesMs,
         mode: 'ramp',
-        steps: ramp.steps,
+        steps: demoSteps(ramp.steps, durationSec),
       }),
     )
     setError(null)
@@ -200,12 +338,14 @@ export function RampView({
     rawRef.current = []
     beatTimesRef.current = []
     hrSamplesRef.current = []
-    stepsRef.current = [0]
-    setSteps([0])
+    liveStepsRef.current = []
+    setLiveSteps([])
     setDraft(null)
     setDfa(null)
     setElapsed(0)
     setError(null)
+    setTimerOnly(false)
+    timerOnlyRef.current = false
     setPhase('setup')
   }
 
@@ -223,96 +363,176 @@ export function RampView({
     }
   }
 
-  const stepStart = steps[steps.length - 1] ?? 0
+  function nudge(delta: number) {
+    const steps = liveStepsRef.current
+    const current = steps[steps.length - 1]
+    if (!current) return
+    const actualMph = nudgeMph(current.actualMph, delta)
+    const updated = steps.map((step, index) => (index === steps.length - 1 ? { ...step, actualMph } : step))
+    liveStepsRef.current = updated
+    setLiveSteps(updated)
+  }
+
+  function extendMinute() {
+    const steps = liveStepsRef.current
+    const current = steps[steps.length - 1]
+    if (!current) return
+    const updated = steps.map((step, index) =>
+      index === steps.length - 1 ? { ...step, durationSec: step.durationSec + 60 } : step,
+    )
+    liveStepsRef.current = updated
+    setLiveSteps(updated)
+  }
+
+  function toggleMute() {
+    unlockRampAudio()
+    setMuted((current) => {
+      const next = !current
+      writeMuted(next)
+      return next
+    })
+  }
+
+  const current = liveSteps[liveSteps.length - 1] ?? null
+  const nextPlanned = current ? plan[liveSteps.length] ?? null : null
+  const remaining = current ? Math.max(0, current.durationSec - (elapsed - current.startElapsedSec)) : 0
+  const progress = current && current.durationSec > 0 ? Math.min(1, Math.max(0, 1 - remaining / current.durationSec)) : 0
+  const headsUp = remaining <= 15 && remaining > 0 && nextPlanned != null
+  const counts = plannedStepCount(plan)
   const waiting = elapsed < DFA_WINDOW_SEC
   const alphaLabel = dfa?.alpha == null ? '—' : fmt(dfa.alpha, 2)
+  const ring = 2 * Math.PI * 54
 
   return (
     <div className="stack">
-      {phase === 'recording' ? (
-        <section className="card" aria-labelledby="ramp-live-heading">
+      {phase === 'recording' && current ? (
+        <section ref={liveRef} className="card ramp-live" aria-labelledby="ramp-live-heading">
           <div className="card-head">
             <h2 id="ramp-live-heading">Ramp test</h2>
-            <span className="pill on">Live</span>
+            <span className="live-tools">
+              <button type="button" className="ghost tiny" onClick={toggleMute}>
+                {muted ? 'Unmute' : 'Mute'}
+              </button>
+              <span className="pill on">Live</span>
+            </span>
           </div>
+          {timerOnly ? (
+            <p className="hint" role="status">
+              Timer only. HR stays blank unless a strap or FIT is matched later.
+            </p>
+          ) : null}
           {heartRateSilent ? (
             <div className="banner caution" role="status">
               <p>{HEART_RATE_SILENCE_WARNING}</p>
             </div>
           ) : null}
-          <div className="elapsed-line">
-            <p>
-              <span className="kicker">Elapsed</span>
-              <strong className="nums">{formatElapsed(elapsed)}</strong>
-            </p>
-            <p>
-              <span className="kicker">Step</span>
-              <strong className="nums">{steps.length}</strong>
-              <span className="unit">{formatElapsed(Math.max(0, elapsed - stepStart))} in this step</span>
-            </p>
-          </div>
-          <div className="readout-pair">
-            <div>
-              <p className="kicker" id="ramp-hr-label">Heart rate</p>
-              <p ref={hrRef} className="hr-value nums" aria-labelledby="ramp-hr-label">
-                {liveHr ?? '—'}
-              </p>
-              <p className="unit">bpm</p>
-            </div>
-            <div>
-              <p className="kicker" id="ramp-dfa-label">DFA a1</p>
-              <p className={`dfa-value nums${dfa?.excluded ? ' is-excluded' : ''}`} aria-labelledby="ramp-dfa-label">
-                {waiting ? '—' : alphaLabel}
-              </p>
-              <p className="unit">{waiting ? 'after 2 min' : dfa?.excluded ? 'set aside' : 'short-term'}</p>
-            </div>
-          </div>
-          {dfa != null && !waiting ? (
-            <p className="hint">
-              Last two minutes · {dfa.artifactPct.toFixed(1)}% of beats corrected
-              {dfa.excluded ? '. This window is over 5% and is left out of the threshold fit.' : '.'}
-            </p>
-          ) : (
-            <p className="hint">DFA a1 is recalculated about every {DFA_LIVE_EVERY_SEC} seconds once two minutes are in.</p>
-          )}
-          {contact === false ? (
-            <p className="warn-inline" role="status">
-              Strap contact isn’t detected. Wet the electrodes and snug the band.
-            </p>
+
+          <p className="kicker" id="ramp-speed-label">
+            Target speed
+          </p>
+          <p className="ramp-speed nums" aria-labelledby="ramp-speed-label">
+            {formatMph(current.actualMph)}
+          </p>
+          <p className="ramp-pace nums">{formatPace(current.actualMph)}</p>
+          {current.actualMph !== current.targetMph ? (
+            <p className="hint">Plan was {formatSpeedPace(current.targetMph)}. Recording {formatMph(current.actualMph)}.</p>
           ) : null}
-          <p className="kicker block" id="auto-step-label">New step every</p>
-          <div className="segmented" role="radiogroup" aria-labelledby="auto-step-label">
-            {AUTO_STEPS.map((option) => (
-              <label key={option.sec} className={autoSec === option.sec ? 'on' : ''}>
-                <input
-                  type="radio"
-                  name="auto-step"
-                  value={option.sec}
-                  checked={autoSec === option.sec}
-                  onChange={() => setAutoSec(option.sec)}
-                />
-                <span>{option.label}</span>
-              </label>
-            ))}
+          <div className="nudge-row">
+            <button type="button" className="ghost nudge" onClick={() => nudge(-0.1)} aria-label="Record 0.1 mph slower">
+              −0.1
+            </button>
+            <button type="button" className="ghost nudge" onClick={() => nudge(0.1)} aria-label="Record 0.1 mph faster">
+              +0.1
+            </button>
           </div>
-          <div className="actions">
-            <button type="button" className="primary" onClick={() => markStep(elapsed)}>
-              New step
+
+          <div className="ramp-timer">
+            <div className="countdown">
+              <svg viewBox="0 0 140 140" aria-hidden="true">
+                <circle className="ring-track" cx="70" cy="70" r="54" />
+                <circle
+                  className={`ring-value${headsUp ? ' heads-up' : ''}`}
+                  cx="70"
+                  cy="70"
+                  r="54"
+                  strokeDasharray={ring}
+                  strokeDashoffset={ring * (1 - progress)}
+                  transform="rotate(-90 70 70)"
+                />
+              </svg>
+              <div className="countdown-readout">
+                <span className="clock nums">{formatCountdown(remaining)}</span>
+                <span className="kicker">remaining</span>
+              </div>
+            </div>
+            <div>
+              <p className="kicker">{current.isLeadIn ? 'Warm-up' : 'Ramp'}</p>
+              <p className="ramp-step-name">{stepProgressLabel(current, counts.ramp)}</p>
+              <p className="hint">
+                Elapsed <span className="nums">{formatElapsed(elapsed)}</span>
+              </p>
+            </div>
+          </div>
+
+          <div className={`next-step${headsUp ? ' heads-up' : ''}`} role="status">
+            {nextPlanned ? (
+              headsUp ? (
+                <>
+                  <p className="kicker">Get ready</p>
+                  <p className="next-speed nums">{formatMph(nextPlanned.targetMph)}</p>
+                  <p>
+                    {formatPace(nextPlanned.targetMph)} in {Math.max(1, Math.ceil(remaining - 1e-9))}s
+                  </p>
+                </>
+              ) : (
+                <p>
+                  Next: {formatMph(nextPlanned.targetMph)} ({formatPace(nextPlanned.targetMph)})
+                </p>
+              )
+            ) : (
+              <p>Last step. Finish and save when you are done.</p>
+            )}
+          </div>
+
+          <div className="ramp-vitals">
+            <p>
+              <span className="kicker" id="ramp-hr-label">Heart rate</span>
+              <strong ref={hrRef} className="nums" aria-labelledby="ramp-hr-label">{liveHr ?? '—'}</strong>
+              <span className="unit">bpm</span>
+            </p>
+            <p>
+              <span className="kicker" id="ramp-dfa-label">DFA a1</span>
+              <strong className={`nums${dfa?.excluded ? ' is-excluded' : ''}`} aria-labelledby="ramp-dfa-label">
+                {waiting ? '—' : alphaLabel}
+              </strong>
+              <span className="unit">{waiting ? 'after 2 min' : dfa?.excluded ? 'set aside' : 'short-term'}</span>
+            </p>
+          </div>
+
+          <div className="actions ramp-actions">
+            <button type="button" className="primary" onClick={() => advance((Date.now() - startedAtRef.current) / 1000, false)}>
+              Next step
+            </button>
+            <button type="button" className="ghost" onClick={extendMinute}>
+              Extend +1m
             </button>
             <button type="button" className="ghost" onClick={() => finish()}>
-              Stop and review
+              Finish & Save
             </button>
             <button type="button" className="ghost" onClick={discard}>
               Discard
             </button>
           </div>
-          <div className="banner caution">
-            <p>
-              Keep this page in the foreground. Locking the screen or switching apps may stop Bluetooth recording in
-              Bluefy.
+          {contact === false ? (
+            <p className="warn-inline" role="status">
+              Strap contact isn’t detected. Wet the electrodes and snug the band.
             </p>
-            {wake.supported ? null : <p>This browser cannot keep the screen awake. Tap the page if it dims.</p>}
-          </div>
+          ) : null}
+
+          <p className="hint">
+            Keep this page in the foreground.
+            {wake.supported ? (wake.held ? ' Screen wake lock is on.' : '') : ' This browser cannot keep the screen awake.'}
+          </p>
         </section>
       ) : null}
 
@@ -327,7 +547,12 @@ export function RampView({
               {error}
             </p>
           ) : null}
-          <DfaAnalysis rr={draft.rawRr} beatTimesMs={draft.beatTimesMs} steps={draft.steps} />
+          <DfaAnalysis
+            rr={draft.rawRr}
+            beatTimesMs={draft.beatTimesMs}
+            steps={draft.steps}
+            durationSec={draft.durationSec}
+          />
           <TagEditor
             tags={draft.tags}
             idPrefix="ramp-draft"
@@ -345,45 +570,231 @@ export function RampView({
       ) : null}
 
       {phase === 'setup' ? (
-        <section className="card" aria-labelledby="ramp-setup-heading">
-          <h2 id="ramp-setup-heading">Ramp test</h2>
-          <ThresholdGuide />
-          <p className="kicker block" id="auto-step-setup-label">New step every</p>
-          <div className="segmented" role="radiogroup" aria-labelledby="auto-step-setup-label">
-            {AUTO_STEPS.map((option) => (
-              <label key={option.sec} className={autoSec === option.sec ? 'on' : ''}>
+        <RampSetup
+          protocol={protocol}
+          plan={plan}
+          linked={linked}
+          notice={notice}
+          saved={saved}
+          error={error}
+          onProtocol={applyProtocol}
+          onPlan={setPlan}
+          onStart={() => start(false)}
+          onTimerOnly={() => start(true)}
+          onPreview={preview}
+        />
+      ) : null}
+    </div>
+  )
+}
+
+function RampSetup({
+  protocol,
+  plan,
+  linked,
+  notice,
+  saved,
+  error,
+  onProtocol,
+  onPlan,
+  onStart,
+  onTimerOnly,
+  onPreview,
+}: {
+  protocol: RampProtocol
+  plan: PlannedRampStep[]
+  linked: boolean
+  notice: string | null
+  saved: boolean
+  error: string | null
+  onProtocol: (protocol: RampProtocol) => void
+  onPlan: (plan: PlannedRampStep[]) => void
+  onStart: () => void
+  onTimerOnly: () => void
+  onPreview: () => void
+}) {
+  const counts = useMemo(() => plannedStepCount(plan), [plan])
+
+  function setMode(mode: RampProtocolMode) {
+    onProtocol({ ...protocol, mode })
+  }
+
+  function editMph(index: number, mph: number) {
+    onPlan(plan.map((step, i) => (i === index ? { ...step, targetMph: roundMph(mph) } : step)))
+  }
+
+  return (
+    <section className="card" aria-labelledby="ramp-setup-heading">
+      <h2 id="ramp-setup-heading">Ramp test</h2>
+      <ThresholdGuide />
+      <p className="hint">
+        Set the treadmill to the speed on screen. The coach counts down each step and shows the next speed so you can
+        tap it in before the timer hits zero.
+      </p>
+
+      <p className="kicker block" id="ramp-mode-label">Protocol</p>
+      <div className="segmented" role="radiogroup" aria-labelledby="ramp-mode-label">
+        <label className={protocol.mode === 'default' ? 'on' : ''}>
+          <input
+            type="radio"
+            name="ramp-mode"
+            checked={protocol.mode === 'default'}
+            onChange={() => setMode('default')}
+          />
+          <span>Default 10s-pace ladder</span>
+        </label>
+        <label className={protocol.mode === 'custom' ? 'on' : ''}>
+          <input
+            type="radio"
+            name="ramp-mode"
+            checked={protocol.mode === 'custom'}
+            onChange={() => setMode('custom')}
+          />
+          <span>Custom constant increment</span>
+        </label>
+      </div>
+
+      <p className="kicker block" id="lead-in-label">Lead-in</p>
+      <div className="segmented" role="radiogroup" aria-labelledby="lead-in-label">
+        {LEAD_IN_MINUTES.map((minutes) => (
+          <label key={minutes} className={protocol.leadInMin === minutes ? 'on' : ''}>
+            <input
+              type="radio"
+              name="lead-in"
+              checked={protocol.leadInMin === minutes}
+              onChange={() => onProtocol({ ...protocol, leadInMin: minutes })}
+            />
+            <span>{minutes === 0 ? 'Off' : `${minutes} min`}</span>
+          </label>
+        ))}
+      </div>
+      <label className="field">
+        Lead-in speed
+        <MphField value={protocol.leadInMph} onChange={(leadInMph) => onProtocol({ ...protocol, leadInMph })} />
+      </label>
+
+      <p className="kicker block" id="step-length-label">Ramp steps</p>
+      <div className="segmented" role="radiogroup" aria-labelledby="step-length-label">
+        {STEP_MINUTES.map((minutes) => (
+          <label key={minutes} className={protocol.stepMin === minutes ? 'on' : ''}>
+            <input
+              type="radio"
+              name="step-length"
+              checked={protocol.stepMin === minutes}
+              onChange={() => onProtocol({ ...protocol, stepMin: minutes })}
+            />
+            <span>{minutes} min</span>
+          </label>
+        ))}
+      </div>
+
+      {protocol.mode === 'custom' ? (
+        <div className="custom-grid">
+          <label className="field">
+            Start speed
+            <MphField value={protocol.startMph} onChange={(startMph) => onProtocol({ ...protocol, startMph })} />
+          </label>
+          <p className="kicker block" id="increment-label">Step increment</p>
+          <div className="segmented" role="radiogroup" aria-labelledby="increment-label">
+            {CUSTOM_INCREMENTS_MPH.map((increment) => (
+              <label key={increment} className={protocol.incrementMph === increment ? 'on' : ''}>
                 <input
                   type="radio"
-                  name="auto-step-setup"
-                  value={option.sec}
-                  checked={autoSec === option.sec}
-                  onChange={() => setAutoSec(option.sec)}
+                  name="increment"
+                  checked={protocol.incrementMph === increment}
+                  onChange={() => onProtocol({ ...protocol, incrementMph: increment })}
                 />
-                <span>{option.label}</span>
+                <span>{increment.toFixed(1)} mph</span>
               </label>
             ))}
           </div>
-          <div className="actions">
-            <button type="button" className="primary" onClick={start} disabled={!linked}>
-              Start ramp
-            </button>
-            <button type="button" className="ghost" onClick={preview}>
-              Preview a demo ramp
-            </button>
-          </div>
-          {!linked ? <p className="hint">Connect a strap, or simulate one, to record. The preview does not need a strap.</p> : null}
-          {notice ? (
-            <p className="notice" role="status">
-              {notice} {saved ? <a href="#history">View history</a> : null}
-            </p>
-          ) : null}
-          {error ? (
-            <p className="warn-inline" role="alert">
-              {error}
-            </p>
-          ) : null}
-        </section>
+          <label className="field">
+            Number of steps
+            <input
+              type="number"
+              min={1}
+              max={20}
+              value={protocol.stepCount}
+              onChange={(event) => onProtocol({ ...protocol, stepCount: Number(event.target.value) })}
+            />
+          </label>
+        </div>
+      ) : (
+        <p className="hint">
+          Default ladder starts at 8.0 mph (7:30/mi) and hits 9.5, 9.7, 10.0, and 10.3 mph — about 6:20, 6:10, 6:00, and
+          5:50 per mile.
+        </p>
+      )}
+
+      <p className="kicker block">
+        Planned steps · {counts.leadIn ? 'lead-in + ' : ''}
+        {counts.ramp} ramp
+      </p>
+      <ol className="plan-list">
+        {plan.map((step, index) => (
+          <li key={`${step.label}-${index}`}>
+            <span>
+              <strong>{step.label}</strong>
+              <small>
+                {formatCountdown(step.durationSec)} · {formatPace(step.targetMph)}
+              </small>
+            </span>
+            <span className="plan-speed">
+              <button type="button" className="ghost tiny" onClick={() => editMph(index, step.targetMph - 0.1)} aria-label={`Lower ${step.label} speed`}>
+                −
+              </button>
+              <span className="nums">{formatMph(step.targetMph)}</span>
+              <button type="button" className="ghost tiny" onClick={() => editMph(index, step.targetMph + 0.1)} aria-label={`Raise ${step.label} speed`}>
+                +
+              </button>
+            </span>
+          </li>
+        ))}
+      </ol>
+
+      <div className="actions">
+        <button type="button" className="primary" onClick={onStart} disabled={!linked}>
+          Start ramp
+        </button>
+        <button type="button" className="ghost" onClick={onTimerOnly}>
+          Start timer only
+        </button>
+        <button type="button" className="ghost" onClick={onPreview}>
+          Preview a demo ramp
+        </button>
+      </div>
+      {!linked ? (
+        <p className="hint">
+          Connect a strap, or simulate one, to record heart rate. Timer only still runs the speed coach. Heart rate and
+          RR stay blank unless you pair a strap or match a Garmin FIT later.
+        </p>
+      ) : (
+        <p className="hint">You can also start timer only if the watch is holding the strap.</p>
+      )}
+      {notice ? (
+        <p className="notice" role="status">
+          {notice} {saved ? <a href="#history">View history</a> : null}
+        </p>
       ) : null}
-    </div>
+      {error ? (
+        <p className="warn-inline" role="alert">
+          {error}
+        </p>
+      ) : null}
+    </section>
+  )
+}
+
+function MphField({ value, onChange }: { value: number; onChange: (mph: number) => void }) {
+  return (
+    <span className="mph-field">
+      <button type="button" className="ghost tiny" onClick={() => onChange(value - 0.1)} aria-label="Decrease speed by 0.1 mph">
+        −
+      </button>
+      <span className="nums">{formatMph(value)}</span>
+      <button type="button" className="ghost tiny" onClick={() => onChange(value + 0.1)} aria-label="Increase speed by 0.1 mph">
+        +
+      </button>
+    </span>
   )
 }

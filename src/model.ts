@@ -5,9 +5,42 @@ export interface SessionTags {
   notes: string
 }
 
-/** When a ramp step started, in seconds from the start of the recording. */
+/**
+ * When a ramp step started, in seconds from the start of the recording.
+ * Guided treadmill ramps also store the planned and recorded speed.
+ * Older sessions may only have `startSec`.
+ */
 export interface SessionStep {
   startSec: number
+  index?: number
+  label?: string
+  isLeadIn?: boolean
+  targetMph?: number
+  actualMph?: number
+  startElapsedSec?: number
+  endElapsedSec?: number
+}
+
+/** Copy a ramp step, keeping guided-speed fields when they are present. */
+export function copySessionStep(step: SessionStep): SessionStep | null {
+  const start =
+    typeof step.startElapsedSec === 'number' && Number.isFinite(step.startElapsedSec)
+      ? step.startElapsedSec
+      : step.startSec
+  if (!Number.isFinite(start) || start < 0) return null
+  const next: SessionStep = { startSec: start }
+  if (typeof step.index === 'number' && Number.isFinite(step.index)) next.index = step.index
+  if (typeof step.label === 'string' && step.label.trim()) next.label = step.label.trim().slice(0, 40)
+  if (step.isLeadIn === true) next.isLeadIn = true
+  if (typeof step.targetMph === 'number' && Number.isFinite(step.targetMph)) next.targetMph = step.targetMph
+  if (typeof step.actualMph === 'number' && Number.isFinite(step.actualMph)) next.actualMph = step.actualMph
+  if (typeof step.startElapsedSec === 'number' && Number.isFinite(step.startElapsedSec) && step.startElapsedSec >= 0) {
+    next.startElapsedSec = step.startElapsedSec
+  }
+  if (typeof step.endElapsedSec === 'number' && Number.isFinite(step.endElapsedSec) && step.endElapsedSec >= start) {
+    next.endElapsedSec = step.endElapsedSec
+  }
+  return next
 }
 
 export interface Session {
