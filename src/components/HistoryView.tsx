@@ -219,7 +219,12 @@ export function HistoryView({
               {fitPreview.deviceName} · {formatDuration(fitPreview.durationSec)}
             </span>
           </div>
-          <DfaAnalysis rr={fitPreview.rawRr} beatTimesMs={fitPreview.beatTimesMs} steps={fitPreview.steps} />
+          <DfaAnalysis
+            rr={fitPreview.rawRr}
+            beatTimesMs={fitPreview.beatTimesMs}
+            steps={fitPreview.steps}
+            durationSec={fitPreview.durationSec}
+          />
           <div className="actions">
             <button type="button" className="primary" onClick={saveFit}>
               Save as session
@@ -235,7 +240,7 @@ export function HistoryView({
         <ol className="session-list">
           {sessions.map((session) => {
             const rolling = rollingById.get(session.id)
-            const longEnough = rrDurationSec(session.rawRr) >= 120
+            const longEnough = rrDurationSec(session.rawRr) >= 120 || (session.mode === 'ramp' && (session.steps?.length ?? 0) > 0)
             const open = openIds.has(session.id)
             const analysis =
               longEnough && (!isRestSession(session) || open)
@@ -275,7 +280,12 @@ export function HistoryView({
                 </summary>
                 <div className="session-body">
                   {open && longEnough ? (
-                    <DfaAnalysis rr={session.rawRr} beatTimesMs={session.beatTimesMs} steps={session.steps} />
+                    <DfaAnalysis
+                      rr={session.rawRr}
+                      beatTimesMs={session.beatTimesMs}
+                      steps={session.steps}
+                      durationSec={session.durationSec}
+                    />
                   ) : null}
                   <dl className="inline-stats">
                     <div>
