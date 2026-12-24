@@ -414,8 +414,13 @@ export function estimateThresholds(
     return { hr, method, reached: hr != null }
   }
 
-  const lt1 = pick(LT1_ALPHA)
-  const lt2 = pick(LT2_ALPHA)
+  let lt1 = pick(LT1_ALPHA)
+  let lt2 = pick(LT2_ALPHA)
+  const invertedHr = lt1.hr != null && lt2.hr != null && lt1.hr >= lt2.hr
+  if (invertedHr) {
+    lt1 = { hr: null, method: null, reached: false }
+    lt2 = { hr: null, method: null, reached: false }
+  }
   const disagree =
     fit != null &&
     [lt1, lt2].some((hit) => {
@@ -436,7 +441,10 @@ export function estimateThresholds(
     confidence = 'not_reached'
   }
 
-  return { lt1, lt2, confidence, note: thresholdNote({ validCount: valid.length, hrSpan, short, artifactHeavy, noisy, disagree, fit, lt1, lt2, confidence }) }
+  const note = invertedHr
+    ? 'LT1 heart rate was not below LT2, so the heart-rate estimates are uncertain.'
+    : thresholdNote({ validCount: valid.length, hrSpan, short, artifactHeavy, noisy, disagree, fit, lt1, lt2, confidence })
+  return { lt1, lt2, confidence, note }
 }
 
 function firstDownwardCrossing(windows: DfaWindow[], target: number): number | null {

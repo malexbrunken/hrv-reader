@@ -410,14 +410,17 @@ button:disabled, .primary:disabled {
 
 .nudge-row {
   display: flex;
-  gap: 10px;
+  gap: 12px;
   margin-top: 10px;
 }
 
 .nudge {
+  flex: 1;
   min-width: 88px;
+  min-height: 48px;
   font-size: 1.2rem;
   font-weight: 650;
+  touch-action: manipulation;
 }
 
 .ramp-timer {
@@ -493,9 +496,100 @@ button:disabled, .primary:disabled {
 
 .ramp-live { padding: 12px; gap: 6px; }
 
+.ramp-live button,
+.ramp-end-card button,
+.ramp-finish-panel button {
+  touch-action: manipulation;
+}
+
+.ramp-primary-actions {
+  display: grid;
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.ramp-next-step {
+  width: 100%;
+  min-height: 64px;
+  padding: 14px 18px;
+  border-radius: 16px;
+  font-size: 1.4rem;
+  font-weight: 720;
+  letter-spacing: 0.01em;
+  background: var(--green);
+  color: #f4faf6;
+  touch-action: manipulation;
+}
+
+.ramp-extend {
+  width: 100%;
+  min-height: 48px;
+  touch-action: manipulation;
+}
+
+.ramp-end-card {
+  margin-top: 56px;
+  border-color: #e4c2bb;
+  background: var(--red-soft);
+  display: grid;
+  gap: 10px;
+}
+
+.ramp-end-card h2 {
+  font-size: 1.15rem;
+}
+
+.ramp-finish {
+  width: 100%;
+  min-height: 48px;
+  touch-action: manipulation;
+}
+
+.ramp-finish-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 8;
+  display: grid;
+  align-items: end;
+  padding: 16px 12px max(16px, env(safe-area-inset-bottom));
+  background: rgb(33 28 23 / 46%);
+}
+
+.ramp-finish-panel {
+  display: grid;
+  gap: 12px;
+  width: min(520px, 100%);
+  margin-inline: auto;
+}
+
+.ramp-finish-choices {
+  display: grid;
+  gap: 12px;
+}
+
+.ramp-keep {
+  width: 100%;
+  min-height: 64px;
+  font-size: 1.3rem;
+  font-weight: 720;
+  border-radius: 16px;
+  touch-action: manipulation;
+}
+
+.ramp-stop-save,
+.ramp-discard {
+  width: 100%;
+  min-height: 52px;
+  touch-action: manipulation;
+}
+
+.ramp-discard {
+  margin-top: 8px;
+}
+
 .ramp-live .ramp-speed { font-size: clamp(3rem, 14vw, 4.4rem); }
 
-.ramp-live .nudge-row { margin-top: 6px; }
+.ramp-live .nudge-row { margin-top: 8px; }
 
 .ramp-live .ramp-timer { margin-top: 4px; }
 

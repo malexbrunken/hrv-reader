@@ -222,4 +222,23 @@ describe('threshold estimates', () => {
     expect(analysis.lt2.hr ?? 999).toBeLessThan(190)
     expect(analysis.confidence === 'ok' || analysis.confidence === 'limited').toBe(true)
   })
+
+  it('does not report LT1 at or above LT2 heart rate', () => {
+    const windows: DfaWindow[] = [
+      window({ tSec: 120, hr: 140, alpha: 0.72 }),
+      window({ tSec: 180, hr: 148, alpha: 0.48 }),
+      window({ tSec: 240, hr: 156, alpha: 0.82 }),
+      window({ tSec: 300, hr: 164, alpha: 0.78 }),
+      window({ tSec: 360, hr: 172, alpha: 0.7 }),
+      window({ tSec: 420, hr: 176, alpha: 0.66 }),
+    ]
+    const estimate = estimateThresholds(windows, 12 * 60)
+    if (estimate.lt1.hr != null && estimate.lt2.hr != null) {
+      expect(estimate.lt1.hr).toBeLessThan(estimate.lt2.hr)
+    } else {
+      expect(estimate.lt1.reached).toBe(false)
+      expect(estimate.lt2.reached).toBe(false)
+      expect(estimate.note).toMatch(/uncertain|not reached|did not fall/i)
+    }
+  })
 })
