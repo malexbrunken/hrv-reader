@@ -3,8 +3,8 @@ import { fmt, formatElapsed } from '../format'
 import type { DriftAnalysis, HrSample } from '../model'
 
 const WIDTH = 720
-const HEIGHT = 300
-const MARGIN = { left: 42, right: 16, top: 18, bottom: 36 }
+const HEIGHT = 340
+const MARGIN = { left: 52, right: 18, top: 22, bottom: 42 }
 
 export function DriftChart({
   hr,
@@ -69,7 +69,7 @@ export function DriftChart({
         {ticks.map((tick) => (
           <g key={`h-${tick}`}>
             <line className="grid" x1={MARGIN.left} x2={WIDTH - MARGIN.right} y1={yOf(tick)} y2={yOf(tick)} />
-            <text className="tick hr-tick" x={MARGIN.left - 8} y={yOf(tick) + 4} textAnchor="end">
+            <text className="tick hr-tick drift-tick" x={MARGIN.left - 8} y={yOf(tick) + 6} textAnchor="end">
               {Math.round(tick)}
             </text>
           </g>
@@ -111,7 +111,7 @@ export function DriftChart({
         ) : null}
         <path className="line-hr" d={path} />
         {xTicks.map((tick) => (
-          <text key={`t-${tick}`} className="tick" x={xOf(tick)} y={HEIGHT - 12} textAnchor="middle">
+          <text key={`t-${tick}`} className="tick drift-tick" x={xOf(tick)} y={HEIGHT - 14} textAnchor="middle">
             {formatElapsed(tick)}
           </text>
         ))}

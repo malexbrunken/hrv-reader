@@ -43,7 +43,7 @@ export function DriftAnalysisCard({ session }: { session: Session }) {
           label="Target speed"
           value={analysis.targetMph == null ? '—' : formatSpeedPace(analysis.targetMph)}
         />
-        <Metric label="Warmup skipped" value={formatElapsed(analysis.warmupSec)} />
+        <Metric label="Warmup" value={formatElapsed(analysis.warmupSec)} />
         <Metric label="Test block" value={formatElapsed(analysis.testDurationSec)} />
         {analysis.paHrDecouplingPct != null ? (
           <Metric

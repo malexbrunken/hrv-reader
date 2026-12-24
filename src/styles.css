@@ -845,6 +845,8 @@ textarea {
 
 .tick { fill: var(--ink-soft); font-size: 11px; font-family: var(--sans); }
 
+.drift-tick { font-size: 18px; }
+
 .score-tick { fill: var(--green); }
 
 .hr-tick { fill: var(--red); }
@@ -945,6 +947,8 @@ input[type='range'] {
 .when { font-weight: 600; }
 
 .meta { color: var(--ink-soft); font-size: 0.9rem; }
+
+.meta .pill { margin-right: 6px; }
 
 .session-score {
   font-family: var(--serif);

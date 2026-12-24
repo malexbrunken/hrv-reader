@@ -381,6 +381,8 @@ export function HistoryView({
                     {headline.label ? <small>{headline.label}</small> : null}
                   </span>
                   <span className="meta">
+                    {session.mode === 'drift' ? <span className="pill on">Drift</span> : null}
+                    {session.mode === 'drift' ? ' ' : ''}
                     {sessionOrigin(session)} · {formatDuration(session.durationSec)} · {fmt(session.meanHr, 0)} bpm
                     {rolling?.rollingScore != null ? ` · 7-day ${fmt(rolling.rollingScore, 1)}` : ''}
                     {analysis?.lt2.hr != null ? ` · LT2 ${fmt(analysis.lt2.hr, 0)} bpm` : ''}
