@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
-import { fitCrc16, fitImportMessage, parseFit, sessionFromFit } from './parseFit'
+import { fitCrc16, fitImportMessage, parseFit, sessionFromFit, sessionFromFitDrift } from './parseFit'
 
 function concat(parts: Uint8Array[]): Uint8Array {
   const size = parts.reduce((sum, part) => sum + part.length, 0)
@@ -134,5 +134,17 @@ describe('FIT parser', () => {
     expect(message).toContain('Settings → System → Data Recording')
     expect(message).toContain('chest strap')
     expect(message).toContain('Heart rate was recorded')
+  })
+
+  it('builds a drift test from heart-rate records without RR', () => {
+    const bytes = new Uint8Array(readFileSync(new URL('./fixtures/ride.fit', import.meta.url)))
+    const activity = parseFit(bytes)
+    const session = sessionFromFitDrift(activity, 'ride.fit', { warmupSec: 60, testDurationSec: 600 })
+    expect(session?.mode).toBe('drift')
+    expect(session?.source).toBe('fit')
+    expect(session?.rawRr).toEqual([])
+    expect((session?.hrTrace?.length ?? 0) > 100).toBe(true)
+    expect(session?.driftAnalysis?.firstHalfAvgHr).not.toBeNull()
+    expect(session?.driftAnalysis?.secondHalfAvgHr).not.toBeNull()
   })
 })

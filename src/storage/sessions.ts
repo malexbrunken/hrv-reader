@@ -1,5 +1,15 @@
 import { filterRrIntervals } from '../hrv/filter'
-import { copySessionStep, type Session, type SessionStep, type SessionTags } from '../model'
+import {
+  copySessionStep,
+  type DriftAnalysis,
+  type DriftPlan,
+  type DriftVerdictKind,
+  type HrSample,
+  type Session,
+  type SessionStep,
+  type SessionTags,
+  type SpeedSample,
+} from '../model'
 
 export const STORAGE_KEY = 'hrv-reader.sessions.v1'
 export const ROLLING_WINDOW_MS = 7 * 24 * 60 * 60 * 1000
@@ -49,6 +59,10 @@ const CSV_COLUMNS = [
   'filtered_rr_ms',
   'mode',
   'steps_sec',
+  'drift_warmup_sec',
+  'drift_test_sec',
+  'drift_target_mph',
+  'hr_drift_pct',
 ] as const
 
 function browserStorage(): StorageLike {
@@ -150,8 +164,85 @@ export function sanitizeSession(value: unknown): Session | null {
     filteredRr: filteredGiven.length > 0 || rawRr.length === 0 ? filteredGiven : filterRrIntervals(rawRr).accepted,
     ...(numberList(row.beatTimesMs).length > 0 ? { beatTimesMs: numberList(row.beatTimesMs) } : {}),
     ...(row.mode === 'ramp' ? { mode: 'ramp' as const } : {}),
+    ...(row.mode === 'drift' ? { mode: 'drift' as const } : {}),
     ...(steps ? { steps } : {}),
+    ...(sanitizeHrTrace(row.hrTrace).length > 0 ? { hrTrace: sanitizeHrTrace(row.hrTrace) } : {}),
+    ...(sanitizeSpeedTrace(row.speedTrace).length > 0 ? { speedTrace: sanitizeSpeedTrace(row.speedTrace) } : {}),
+    ...(sanitizeDriftPlan(row.drift) ? { drift: sanitizeDriftPlan(row.drift)! } : {}),
+    ...(sanitizeDriftAnalysis(row.driftAnalysis) ? { driftAnalysis: sanitizeDriftAnalysis(row.driftAnalysis)! } : {}),
     tags,
+  }
+}
+
+function sanitizeHrTrace(value: unknown): HrSample[] {
+  if (!Array.isArray(value)) return []
+  const samples: HrSample[] = []
+  for (const item of value) {
+    if (item == null || typeof item !== 'object') continue
+    const row = item as Record<string, unknown>
+    const tSec = finiteOrNull(row.tSec)
+    const hr = finiteOrNull(row.hr)
+    if (tSec == null || hr == null || tSec < 0 || hr <= 0) continue
+    samples.push({ tSec, hr })
+  }
+  return samples
+}
+
+function sanitizeSpeedTrace(value: unknown): SpeedSample[] {
+  if (!Array.isArray(value)) return []
+  const samples: SpeedSample[] = []
+  for (const item of value) {
+    if (item == null || typeof item !== 'object') continue
+    const row = item as Record<string, unknown>
+    const tSec = finiteOrNull(row.tSec)
+    const mph = finiteOrNull(row.mph)
+    if (tSec == null || mph == null || tSec < 0 || mph <= 0) continue
+    samples.push({ tSec, mph })
+  }
+  return samples
+}
+
+function sanitizeDriftPlan(value: unknown): DriftPlan | null {
+  if (value == null || typeof value !== 'object') return null
+  const row = value as Record<string, unknown>
+  const warmupSec = finiteOrNull(row.warmupSec)
+  const testDurationSec = finiteOrNull(row.testDurationSec)
+  if (warmupSec == null || testDurationSec == null || warmupSec < 0 || testDurationSec <= 0) return null
+  return {
+    warmupSec,
+    testDurationSec,
+    targetMph: finiteOrNull(row.targetMph),
+    targetHr: finiteOrNull(row.targetHr),
+    speedChanges: sanitizeSpeedTrace(row.speedChanges),
+  }
+}
+
+function sanitizeVerdict(value: unknown): DriftVerdictKind {
+  if (value === 'below' || value === 'ceiling' || value === 'above' || value === 'unknown') return value
+  return 'unknown'
+}
+
+function sanitizeDriftAnalysis(value: unknown): DriftAnalysis | null {
+  if (value == null || typeof value !== 'object') return null
+  const row = value as Record<string, unknown>
+  const warmupSec = finiteOrNull(row.warmupSec)
+  const testDurationSec = finiteOrNull(row.testDurationSec)
+  if (warmupSec == null || testDurationSec == null) return null
+  return {
+    warmupSec,
+    testDurationSec,
+    targetMph: finiteOrNull(row.targetMph),
+    firstHalfAvgHr: finiteOrNull(row.firstHalfAvgHr),
+    secondHalfAvgHr: finiteOrNull(row.secondHalfAvgHr),
+    hrDriftBpm: finiteOrNull(row.hrDriftBpm),
+    hrDriftPct: finiteOrNull(row.hrDriftPct),
+    firstHalfRmssd: finiteOrNull(row.firstHalfRmssd),
+    secondHalfRmssd: finiteOrNull(row.secondHalfRmssd),
+    paHrDecouplingPct: finiteOrNull(row.paHrDecouplingPct),
+    verdict: sanitizeVerdict(row.verdict),
+    incomplete: row.incomplete === true,
+    speedStayedConstant: row.speedStayedConstant !== false,
+    hasSpeed: row.hasSpeed === true,
   }
 }
 
@@ -405,6 +496,10 @@ export function sessionsToCsv(sessions: Session[]): string {
       cell(rrCell(session.filteredRr)),
       cell(session.mode ?? ''),
       cell(session.steps?.map((step) => String(step.startSec)).join('|') ?? ''),
+      cell(session.drift?.warmupSec ?? session.driftAnalysis?.warmupSec ?? null),
+      cell(session.drift?.testDurationSec ?? session.driftAnalysis?.testDurationSec ?? null),
+      cell(session.drift?.targetMph ?? session.driftAnalysis?.targetMph ?? null),
+      cell(session.driftAnalysis?.hrDriftPct ?? null),
     ]
     lines.push(row.join(','))
   }
@@ -552,6 +647,25 @@ export function parseCsvSessions(text: string): Session[] {
         filteredRr: record.filtered_rr_ms,
         mode: record.mode,
         steps: typeof record.steps_sec === 'string' ? stepsFromCell(record.steps_sec) : record.steps,
+        drift:
+          record.mode === 'drift'
+            ? {
+                warmupSec: record.drift_warmup_sec,
+                testDurationSec: record.drift_test_sec,
+                targetMph: record.drift_target_mph,
+                targetHr: null,
+                speedChanges: [],
+              }
+            : record.drift,
+        driftAnalysis:
+          record.mode === 'drift'
+            ? {
+                warmupSec: record.drift_warmup_sec,
+                testDurationSec: record.drift_test_sec,
+                targetMph: record.drift_target_mph,
+                hrDriftPct: record.hr_drift_pct,
+              }
+            : record.driftAnalysis,
         tags: {
           sleep: record.sleep,
           soreness: record.soreness,

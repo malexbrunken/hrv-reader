@@ -12,7 +12,8 @@ import { fmt, fmtPct, formatCountdown } from '../format'
 import { filterRrIntervals } from '../hrv/filter'
 import type { HeartRateMeasurement } from '../hrv/parseHeartRate'
 import { computeHrv, createSession, rmssd } from '../hrv/metrics'
-import { createRampSimulator, createRrSimulator } from '../hrv/simulate'
+import { createDriftSimulator, createRampSimulator, createRrSimulator } from '../hrv/simulate'
+import { DriftView } from './DriftView'
 import { RampView } from './RampView'
 import { mean } from '../hrv/stats'
 import type { Session } from '../model'
@@ -49,7 +50,7 @@ export function MeasureView({
   const [notice, setNotice] = useState<string | null>(null)
   const [saved, setSaved] = useState(false)
   const [durationSec, setDurationSec] = useState(120)
-  const [mode, setMode] = useState<'rest' | 'ramp'>('rest')
+  const [mode, setMode] = useState<'rest' | 'ramp' | 'drift'>('rest')
   const [rampBusy, setRampBusy] = useState(false)
   const setRampBusyAndNotify = (busy: boolean) => {
     setRampBusy(busy)
@@ -146,7 +147,7 @@ export function MeasureView({
 
   useEffect(() => {
     if (link.kind !== 'demo') return
-    const simulator = mode === 'ramp' ? createRampSimulator() : createRrSimulator()
+    const simulator = mode === 'ramp' ? createRampSimulator() : mode === 'drift' ? createDriftSimulator() : createRrSimulator()
     simulator.start((rr, hr) => {
       applyMeasurement({
         heartRateBpm: hr,
@@ -324,6 +325,10 @@ export function MeasureView({
             <input type="radio" name="measure-mode" checked={mode === 'ramp'} onChange={() => setMode('ramp')} />
             <span>Ramp test</span>
           </label>
+          <label className={mode === 'drift' ? 'on' : ''}>
+            <input type="radio" name="measure-mode" checked={mode === 'drift'} onChange={() => setMode('drift')} />
+            <span>Drift test</span>
+          </label>
         </div>
       )}
       {rampBusy ? null : (
@@ -414,6 +419,19 @@ export function MeasureView({
 
       {mode === 'ramp' ? (
         <RampView
+          linked={linked}
+          source={link.kind === 'demo' ? 'demo' : 'bluetooth'}
+          deviceName={link.kind === 'device' ? strapLabel(link.connection, shown?.model) : link.kind === 'demo' ? 'Simulated strap' : null}
+          batteryPercent={link.kind === 'device' ? (shown?.batteryPercent ?? null) : null}
+          heartRateSilent={heartRateSilent}
+          subscribe={subscribe}
+          onSave={onSave}
+          onBusyChange={setRampBusyAndNotify}
+        />
+      ) : null}
+
+      {mode === 'drift' ? (
+        <DriftView
           linked={linked}
           source={link.kind === 'demo' ? 'demo' : 'bluetooth'}
           deviceName={link.kind === 'device' ? strapLabel(link.connection, shown?.model) : link.kind === 'demo' ? 'Simulated strap' : null}

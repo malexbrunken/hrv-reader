@@ -2,7 +2,18 @@ import { zipSync } from 'fflate'
 import { useMemo, useRef, useState, type ChangeEvent, type MouseEvent } from 'react'
 import { fmt, fmtPct, formatDuration, formatWhen } from '../format'
 import { DfaAnalysis } from './DfaAnalysis'
-import { fitImportMessage, parseFit, sessionFromFit } from '../fit/parseFit'
+import { DriftAnalysisCard } from './DriftAnalysis'
+import { computeDriftMetrics, fitTestWindow } from '../drift/analysis'
+import {
+  fitHasHeartRate,
+  fitImportMessage,
+  hrTraceFromFit,
+  parseFit,
+  sessionFromFit,
+  sessionFromFitDrift,
+  speedTraceFromFit,
+  type FitActivity,
+} from '../fit/parseFit'
 import { getDfaAnalysis, rrDurationSec } from '../hrv/dfa'
 import {
   detectDropouts,
@@ -39,6 +50,11 @@ export function HistoryView({
   const [message, setMessage] = useState<string | null>(null)
   const [fitNote, setFitNote] = useState<string | null>(null)
   const [fitPreview, setFitPreview] = useState<Session | null>(null)
+  const [fitActivity, setFitActivity] = useState<FitActivity | null>(null)
+  const [fitFileName, setFitFileName] = useState('activity.fit')
+  const [fitKind, setFitKind] = useState<'ramp' | 'drift'>('ramp')
+  const [fitWarmupMin, setFitWarmupMin] = useState(15)
+  const [fitTestMin, setFitTestMin] = useState(60)
   const [openIds, setOpenIds] = useState<ReadonlySet<string>>(() => new Set())
   const resting = useMemo(() => sessions.filter(isRestSession), [sessions])
   const trends = useMemo(() => withRollingAverages(resting), [resting])
@@ -100,18 +116,27 @@ export function HistoryView({
     try {
       const activity = parseFit(new Uint8Array(await file.arrayBuffer()))
       const help = fitImportMessage(activity)
-      if (help) {
+      const hasHr = fitHasHeartRate(activity)
+      if (help && !hasHr) {
         setFitPreview(null)
+        setFitActivity(null)
         setFitNote(help)
         return
       }
       const session = sessionFromFit(activity, file.name)
-      if (!session) {
+      if (!session && !hasHr) {
         setFitPreview(null)
+        setFitActivity(null)
         setFitNote(help ?? 'This FIT file has no beat-to-beat intervals.')
         return
       }
-      setFitNote(null)
+      const durationMin = Math.max(1, Math.round(((activity.samples.at(-1)?.tSec ?? 0) / 60) * 10) / 10)
+      setFitActivity(activity)
+      setFitFileName(file.name)
+      setFitKind(session ? 'ramp' : 'drift')
+      setFitWarmupMin(15)
+      setFitTestMin(durationMin >= 75 ? 60 : durationMin >= 60 ? 45 : 30)
+      setFitNote(help && hasHr ? 'Heart rate records are enough for a drift test. Log HRV is still needed for DFA a1.' : null)
       setFitPreview(session)
       setMessage(null)
     } catch (err) {
@@ -120,11 +145,36 @@ export function HistoryView({
     }
   }
 
+  const fitDriftPreview = useMemo(() => {
+    if (!fitActivity || fitKind !== 'drift') return null
+    return sessionFromFitDrift(fitActivity, fitFileName, {
+      warmupSec: Math.max(0, fitWarmupMin) * 60,
+      testDurationSec: Math.max(1, fitTestMin) * 60,
+    })
+  }, [fitActivity, fitFileName, fitKind, fitWarmupMin, fitTestMin])
+
+  const fitDriftLive = useMemo(() => {
+    if (!fitActivity || fitKind !== 'drift') return null
+    const hr = hrTraceFromFit(fitActivity)
+    const durationSec = Math.max(1, fitActivity.samples.at(-1)?.tSec ?? 1)
+    const window = fitTestWindow(durationSec, fitWarmupMin * 60, fitTestMin * 60)
+    return computeDriftMetrics({
+      hr,
+      rr: fitActivity.rrMs,
+      speed: speedTraceFromFit(fitActivity),
+      warmupSec: window.warmupSec,
+      testDurationSec: window.testDurationSec,
+      durationSec,
+    })
+  }, [fitActivity, fitKind, fitWarmupMin, fitTestMin])
+
   function saveFit() {
-    if (!fitPreview) return
-    const merged = mergeSessions(sessions, [fitPreview])
+    const session = fitKind === 'drift' ? fitDriftPreview : fitPreview
+    if (!session) return
+    const merged = mergeSessions(sessions, [session])
     onChange(merged.sessions)
     setFitPreview(null)
+    setFitActivity(null)
     setFitNote(null)
     setMessage(merged.added === 0 ? 'That session is already saved.' : 'Saved the FIT activity on this device.')
   }
@@ -200,36 +250,98 @@ export function HistoryView({
         {sessions.length === 0 ? (
           <p className="empty">No sessions yet. Two quiet minutes is enough to start a trend.</p>
         ) : resting.length === 0 ? (
-          <p className="empty">No resting sessions yet. Ramp tests and FIT imports are listed below and stay off this trend.</p>
+          <p className="empty">No resting sessions yet. Ramp tests, drift tests, and FIT imports are listed below and stay off this trend.</p>
         ) : (
           <>
             <TrendChart sessions={trends} />
             {resting.length !== sessions.length ? (
-              <p className="hint">Ramp tests and FIT imports are listed below and stay off the resting trend.</p>
+              <p className="hint">Ramp tests, drift tests, and FIT imports are listed below and stay off the resting trend.</p>
             ) : null}
           </>
         )}
       </section>
 
-      {fitPreview ? (
+      {fitPreview || fitActivity ? (
         <section className="card" aria-labelledby="fit-preview-heading">
           <div className="card-head">
             <h2 id="fit-preview-heading">FIT import</h2>
             <span className="hint">
-              {fitPreview.deviceName} · {formatDuration(fitPreview.durationSec)}
+              {(fitKind === 'drift' ? fitDriftPreview?.deviceName : fitPreview?.deviceName) ?? fitFileName} ·{' '}
+              {formatDuration((fitKind === 'drift' ? fitDriftPreview?.durationSec : fitPreview?.durationSec) ?? 0)}
             </span>
           </div>
-          <DfaAnalysis
-            rr={fitPreview.rawRr}
-            beatTimesMs={fitPreview.beatTimesMs}
-            steps={fitPreview.steps}
-            durationSec={fitPreview.durationSec}
-          />
+          {fitPreview && fitActivity && fitHasHeartRate(fitActivity) ? (
+            <div className="segmented" role="radiogroup" aria-label="FIT import type">
+              <label className={fitKind === 'ramp' ? 'on' : ''}>
+                <input type="radio" name="fit-kind" checked={fitKind === 'ramp'} onChange={() => setFitKind('ramp')} />
+                <span>Ramp / HRV</span>
+              </label>
+              <label className={fitKind === 'drift' ? 'on' : ''}>
+                <input type="radio" name="fit-kind" checked={fitKind === 'drift'} onChange={() => setFitKind('drift')} />
+                <span>Drift test</span>
+              </label>
+            </div>
+          ) : null}
+          {fitKind === 'drift' ? (
+            <>
+              <label className="field">
+                Warmup to skip (min)
+                <input
+                  type="range"
+                  min={0}
+                  max={30}
+                  step={1}
+                  value={fitWarmupMin}
+                  onChange={(event) => setFitWarmupMin(Number(event.target.value))}
+                />
+                <span className="nums">{fitWarmupMin} min</span>
+              </label>
+              <label className="field">
+                Test block length (min)
+                <input
+                  type="range"
+                  min={20}
+                  max={90}
+                  step={1}
+                  value={fitTestMin}
+                  onChange={(event) => setFitTestMin(Number(event.target.value))}
+                />
+                <span className="nums">{fitTestMin} min</span>
+              </label>
+              {fitDriftLive ? (
+                <p className="hint">
+                  Live preview: 1st half {fitDriftLive.firstHalfAvgHr == null ? '—' : `${Math.round(fitDriftLive.firstHalfAvgHr)} bpm`}
+                  {' · '}
+                  2nd half {fitDriftLive.secondHalfAvgHr == null ? '—' : `${Math.round(fitDriftLive.secondHalfAvgHr)} bpm`}
+                  {' · '}
+                  drift {fitDriftLive.hrDriftPct == null ? '—' : `${fitDriftLive.hrDriftPct.toFixed(1)}%`}
+                  {fitDriftLive.paHrDecouplingPct != null
+                    ? ` · Pa:Hr ${fitDriftLive.paHrDecouplingPct.toFixed(1)}% (Garmin treadmill speed may be uncalibrated)`
+                    : ''}
+                </p>
+              ) : null}
+              {fitDriftPreview ? <DriftAnalysisCard session={fitDriftPreview} /> : <p className="warn-inline">This FIT file has no heart-rate records for a drift test.</p>}
+            </>
+          ) : fitPreview ? (
+            <DfaAnalysis
+              rr={fitPreview.rawRr}
+              beatTimesMs={fitPreview.beatTimesMs}
+              steps={fitPreview.steps}
+              durationSec={fitPreview.durationSec}
+            />
+          ) : null}
           <div className="actions">
-            <button type="button" className="primary" onClick={saveFit}>
-              Save as session
+            <button type="button" className="primary" onClick={saveFit} disabled={fitKind === 'drift' ? !fitDriftPreview : !fitPreview}>
+              {fitKind === 'drift' ? 'Save as drift test' : 'Save as session'}
             </button>
-            <button type="button" className="ghost" onClick={() => setFitPreview(null)}>
+            <button
+              type="button"
+              className="ghost"
+              onClick={() => {
+                setFitPreview(null)
+                setFitActivity(null)
+              }}
+            >
               Discard
             </button>
           </div>
@@ -243,7 +355,7 @@ export function HistoryView({
             const longEnough = rrDurationSec(session.rawRr) >= 120 || (session.mode === 'ramp' && (session.steps?.length ?? 0) > 0)
             const open = openIds.has(session.id)
             const analysis =
-              longEnough && (!isRestSession(session) || open)
+              session.mode !== 'drift' && longEnough && (!isRestSession(session) || open)
                 ? getDfaAnalysis(session.rawRr, session.beatTimesMs)
                 : null
             const headline = sessionHeadline(session, analysis?.lt1.hr ?? null)
@@ -269,6 +381,8 @@ export function HistoryView({
                     {headline.label ? <small>{headline.label}</small> : null}
                   </span>
                   <span className="meta">
+                    {session.mode === 'drift' ? <span className="pill on">Drift</span> : null}
+                    {session.mode === 'drift' ? ' ' : ''}
                     {sessionOrigin(session)} · {formatDuration(session.durationSec)} · {fmt(session.meanHr, 0)} bpm
                     {rolling?.rollingScore != null ? ` · 7-day ${fmt(rolling.rollingScore, 1)}` : ''}
                     {analysis?.lt2.hr != null ? ` · LT2 ${fmt(analysis.lt2.hr, 0)} bpm` : ''}
@@ -279,7 +393,8 @@ export function HistoryView({
                   </button>
                 </summary>
                 <div className="session-body">
-                  {open && longEnough ? (
+                  {open && session.mode === 'drift' ? <DriftAnalysisCard session={session} /> : null}
+                  {open && session.mode !== 'drift' && longEnough ? (
                     <DfaAnalysis
                       rr={session.rawRr}
                       beatTimesMs={session.beatTimesMs}
@@ -360,6 +475,11 @@ export function HistoryView({
 }
 
 function sessionHeadline(session: Session, lt1Hr: number | null): { value: string; label: string | null } {
+  if (session.mode === 'drift') {
+    const pct = session.driftAnalysis?.hrDriftPct
+    if (pct != null) return { value: `${pct > 0 ? '+' : ''}${pct.toFixed(1)}%`, label: 'drift' }
+    return { value: fmt(session.meanHr, 0), label: 'bpm' }
+  }
   if (!isRestSession(session)) {
     if (lt1Hr != null) return { value: fmt(lt1Hr, 0), label: 'LT1 bpm' }
     return { value: fmt(session.meanHr, 0), label: 'bpm' }

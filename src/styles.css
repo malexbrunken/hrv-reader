@@ -845,6 +845,8 @@ textarea {
 
 .tick { fill: var(--ink-soft); font-size: 11px; font-family: var(--sans); }
 
+.drift-tick { font-size: 18px; }
+
 .score-tick { fill: var(--green); }
 
 .hr-tick { fill: var(--red); }
@@ -891,6 +893,30 @@ textarea {
 
 .swatch.hr { border-top-color: var(--red); }
 
+.drift-band { opacity: 0.16; }
+.drift-band.warmup { fill: var(--ink-soft); }
+.drift-band.first { fill: var(--green); }
+.drift-band.second { fill: var(--amber); }
+
+.swatch.warmup { border-top-color: var(--ink-soft); }
+.swatch.first { border-top-color: var(--green); }
+.swatch.second { border-top-color: var(--amber); }
+
+.drift-vitals { grid-template-columns: 1fr 1fr; }
+
+.drift-ok { color: var(--green); }
+.drift-mid { color: var(--amber); }
+.drift-high { color: var(--red); }
+
+.metric.feature.drift-ok { background: var(--green-soft); }
+.metric.feature.drift-mid { background: #f8f1e4; border-color: #e0c48a; }
+.metric.feature.drift-high { background: var(--red-soft); border-color: #e4c2bb; }
+
+input[type='range'] {
+  width: 100%;
+  accent-color: var(--green);
+}
+
 .swatch.roll { border-top-style: dashed; }
 
 .session-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
@@ -921,6 +947,8 @@ textarea {
 .when { font-weight: 600; }
 
 .meta { color: var(--ink-soft); font-size: 0.9rem; }
+
+.meta .pill { margin-right: 6px; }
 
 .session-score {
   font-family: var(--serif);

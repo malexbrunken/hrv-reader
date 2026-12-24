@@ -180,6 +180,89 @@ export function createRrSimulator(seed = Date.now()): RrSimulator {
   }
 }
 
+export const DEMO_DRIFT_SEED = 11
+export const DEMO_DRIFT_WARMUP_SEC = 15 * 60
+export const DEMO_DRIFT_TEST_SEC = 60 * 60
+export const DEMO_DRIFT_MPH = 9.2
+
+export interface DriftSeries {
+  rr: number[]
+  beatTimesMs: number[]
+  hrTrace: { tSec: number; hr: number }[]
+  speedTrace: { tSec: number; mph: number }[]
+  warmupSec: number
+  testDurationSec: number
+  targetMph: number
+}
+
+/** Synthetic 15 min warmup + 60 min steady run with modest second-half drift. */
+export function generateDriftSeries(seed = DEMO_DRIFT_SEED): DriftSeries {
+  const rand = mulberry32(seed)
+  const rr: number[] = []
+  const beatTimesMs: number[] = []
+  const hrTrace: { tSec: number; hr: number }[] = []
+  const speedTrace: { tSec: number; mph: number }[] = [{ tSec: 0, mph: DEMO_DRIFT_MPH }]
+  const totalSec = DEMO_DRIFT_WARMUP_SEC + DEMO_DRIFT_TEST_SEC
+  let clock = 0
+  let nextHrSample = 0
+  while (clock / 1000 < totalSec) {
+    const t = clock / 1000
+    let hr = 138
+    if (t < DEMO_DRIFT_WARMUP_SEC) hr = 136 + (t / DEMO_DRIFT_WARMUP_SEC) * 10
+    else if (t < DEMO_DRIFT_WARMUP_SEC + DEMO_DRIFT_TEST_SEC / 2) hr = 152
+    else {
+      const into = t - (DEMO_DRIFT_WARMUP_SEC + DEMO_DRIFT_TEST_SEC / 2)
+      hr = 152 + (into / (DEMO_DRIFT_TEST_SEC / 2)) * 4
+    }
+    hr += (rand() - 0.5) * 1.6
+    const interval = Math.round(Math.min(RR_CAP_MS, Math.max(RR_FLOOR_MS, 60000 / hr)))
+    clock += interval
+    rr.push(interval)
+    beatTimesMs.push(clock)
+    if (t >= nextHrSample) {
+      hrTrace.push({ tSec: t, hr: 60000 / interval })
+      nextHrSample += 1
+    }
+  }
+  return {
+    rr,
+    beatTimesMs,
+    hrTrace,
+    speedTrace,
+    warmupSec: DEMO_DRIFT_WARMUP_SEC,
+    testDurationSec: DEMO_DRIFT_TEST_SEC,
+    targetMph: DEMO_DRIFT_MPH,
+  }
+}
+
+/** Plays the demo drift in real time, then holds the last interval. */
+export function createDriftSimulator(seed = DEMO_DRIFT_SEED): RrSimulator {
+  const { rr } = generateDriftSeries(seed)
+  let index = 0
+  let timer: ReturnType<typeof setTimeout> | null = null
+  let stopped = false
+  return {
+    start(onBeat) {
+      stopped = false
+      const tick = () => {
+        if (stopped) return
+        const interval = rr[Math.min(index, rr.length - 1)] ?? 400
+        if (index < rr.length) index += 1
+        onBeat(interval, Math.max(1, Math.round(60000 / interval)))
+        timer = setTimeout(tick, interval)
+      }
+      tick()
+    },
+    stop() {
+      stopped = true
+      if (timer != null) {
+        clearTimeout(timer)
+        timer = null
+      }
+    },
+  }
+}
+
 /** Plays the demo ramp in real time, then holds the last interval. */
 export function createRampSimulator(seed = DEMO_RAMP_SEED): RrSimulator {
   const { rr } = generateRampSeries(seed)
