@@ -31,7 +31,7 @@ Ramp tests, drift tests, and FIT imports stay off the resting HRV trend.
 
 ## Drift test and LT1
 
-Choose **Drift test** on the measure page. The default protocol is a 15-minute warmup, then 60 minutes at 9.2 mph (6:31/mi). Warmup can be 0, 10, 15, or 20 minutes; the steady block can be 30, 45, or 60 minutes. Speed moves in 0.1 mph steps. An optional target heart rate is shown while you run. **Start timer only** runs the clock with no strap so a Garmin watch can hold the HRM 600.
+Choose **Drift test** on the measure page. The default protocol is a 15-minute warmup, then 60 minutes at 9.5 mph (6:19/mi). Warmup can be 0, 10, 15, or 20 minutes; the steady block can be 30, 45, or 60 minutes. Speed moves in 0.1 mph steps. An optional target heart rate is shown while you run. **Start timer only** runs the clock with no strap so a Garmin watch can hold the HRM 600.
 
 The live screen shows **Warmup**, **Test · First Half**, or **Test · Second Half**. During warmup, **Start Test Now** is a tall control if you are ready early. **−0.1 mph** and **+0.1 mph** record speed changes with timestamps. After the first half, the screen shows live heart rate, first-half average HR (locked), second-half average HR, and cardiac drift % `((HR2 − HR1) / HR1) × 100`. **Finish & Save** sits in a separate card and only opens a confirmation: **Keep recording**, **Stop & Save session**, or **Discard & lose data**. Recording continues until you confirm.
 

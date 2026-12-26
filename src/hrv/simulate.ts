@@ -183,7 +183,7 @@ export function createRrSimulator(seed = Date.now()): RrSimulator {
 export const DEMO_DRIFT_SEED = 11
 export const DEMO_DRIFT_WARMUP_SEC = 15 * 60
 export const DEMO_DRIFT_TEST_SEC = 60 * 60
-export const DEMO_DRIFT_MPH = 9.2
+export const DEMO_DRIFT_MPH = 9.5
 
 export interface DriftSeries {
   rr: number[]

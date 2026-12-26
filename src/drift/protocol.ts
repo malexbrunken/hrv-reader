@@ -4,7 +4,7 @@ export const DRIFT_WARMUP_MINUTES = [0, 10, 15, 20] as const
 export const DRIFT_TEST_MINUTES = [30, 45, 60] as const
 export const DEFAULT_DRIFT_WARMUP_MIN = 15
 export const DEFAULT_DRIFT_TEST_MIN = 60
-export const DEFAULT_DRIFT_MPH = 9.2
+export const DEFAULT_DRIFT_MPH = 9.5
 
 export interface DriftProtocol {
   warmupMin: number
